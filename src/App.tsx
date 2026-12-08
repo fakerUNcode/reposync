@@ -190,6 +190,20 @@ export const App: React.FC = () => {
     void boot();
   }, [scanWorkspace, scanSkills, refreshMetrics, showToast]);
 
+  // 窗口重新获得焦点时自动刷新本地状态（15 秒防抖，无网络开销，避免外部终端操作导致界面状态滞后）
+  useEffect(() => {
+    if (!isTauriRuntime()) return;
+    let lastFocusRefresh = Date.now();
+    const onFocus = () => {
+      const now = Date.now();
+      if (now - lastFocusRefresh < 15000) return;
+      lastFocusRefresh = now;
+      void api.scanAllRepos(false).then((list) => setRepos(list)).catch(() => {});
+    };
+    window.addEventListener("focus", onFocus);
+    return () => window.removeEventListener("focus", onFocus);
+  }, []);
+
   // 监听跨标签/窗口的主题同步事件
   useEffect(() => {
     const onStorage = (e: StorageEvent) => {
@@ -284,11 +298,15 @@ export const App: React.FC = () => {
     try {
       const res = await fn();
       showToast(res.ok, `${label}：${res.message}`);
-      const updated = await api.inspectSingleRepo(repoPath, false);
-      setRepos((prev) => prev.map((r) => (r.path === repoPath ? updated : r)));
     } catch (e) {
       showToast(false, `${label}异常: ${String(e)}`);
     } finally {
+      try {
+        const updated = await api.inspectSingleRepo(repoPath, false);
+        setRepos((prev) => prev.map((r) => (r.path === repoPath ? updated : r)));
+      } catch {
+        // ignore refresh failure
+      }
       setBusyRepoPath(null);
     }
   };
