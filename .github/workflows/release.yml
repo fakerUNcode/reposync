@@ -1,0 +1,81 @@
+name: Release Windows & macOS Installers
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+    inputs:
+      tag_name:
+        description: "Release tag name (e.g. v0.1.0)"
+        required: true
+        default: "v0.1.0"
+
+permissions:
+  contents: write
+
+jobs:
+  publish-tauri:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - platform: macos-latest
+            args: "--target universal-apple-darwin"
+            label: "macOS (Apple Silicon + Intel Universal)"
+          - platform: windows-latest
+            args: ""
+            label: "Windows (x64)"
+
+    runs-on: ${{ matrix.platform }}
+    name: Build ${{ matrix.label }}
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Setup Rust stable
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.platform == 'macos-latest' && 'aarch64-apple-darwin,x86_64-apple-darwin' || 'x86_64-pc-windows-msvc' }}
+
+      - name: Rust cache
+        uses: swatinem/rust-cache@v2
+        with:
+          workspaces: "./src-tauri -> target"
+
+      - name: Install frontend dependencies
+        run: npm ci
+
+      - name: Run frontend tests & build check
+        run: |
+          npm test
+          npm run build
+
+      - name: Run Rust unit tests
+        run: cargo test --manifest-path src-tauri/Cargo.toml
+
+      - name: Build and upload Tauri Release bundles
+        uses: tauri-apps/tauri-action@v0
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        with:
+          tagName: ${{ inputs.tag_name || github.ref_name }}
+          releaseName: "RepoSync ${{ inputs.tag_name || github.ref_name }}"
+          releaseBody: |
+            ## RepoSync ${{ inputs.tag_name || github.ref_name }}
+
+            Windows & macOS 双机多仓库智能同步中枢（Tauri 2 + Rust + React/TS，Apple 设计体系）。
+
+            ### 安装说明
+            - **macOS（Apple Silicon M 系列 & Intel 通用）**：下载下方 `*_universal.dmg` 双击拖入 `Applications`。首次打开如提示来自未签名开发者，可在终端执行 `xattr -cr /Applications/RepoSync.app` 后打开。
+            - **Windows (x64)**：下载下方 `*_x64-setup.exe` 或 `*_x64_en-US.msi` 安装。
+          releaseDraft: false
+          prerelease: false
+          args: ${{ matrix.args }}
