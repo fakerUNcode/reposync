@@ -151,6 +151,79 @@ pub struct SyncPlanItem {
     pub suggested_commit_message: Option<String>,
 }
 
+/// 全局 Skill 健康状态（复用 83f6c6b7 全局 skill 更新器语义）
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum SkillStatus {
+    /// 已是最新（与上游一致）
+    UpToDate,
+    /// 远程有新更新可安全快进拉取
+    UpdateAvailable,
+    /// 工作区存在未提交改动，自动跳过防止覆盖
+    SkippedDirty,
+    /// 本地静态目录（未绑定 .git 仓库）
+    LocalStatic,
+    /// 分叉或网络异常需关注
+    Attention,
+}
+
+/// 单个已挂载全局 Skill 或外置 Skill 仓库快照
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SkillSnapshot {
+    pub skill_names: Vec<String>,
+    pub mount_paths: Vec<String>,
+    pub repo_root: Option<String>,
+    pub remote_url: Option<String>,
+    pub current_branch: String,
+    pub ahead: u32,
+    pub behind: u32,
+    pub dirty_count: usize,
+    pub is_linked_mount: bool,
+    pub latest_hash: String,
+    pub latest_date: String,
+    pub latest_subject: String,
+    pub status: SkillStatus,
+    pub status_detail: String,
+    pub fetch_ok: bool,
+    pub last_checked_at: String,
+}
+
+/// 全局 Skill 更新结果条目
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SkillUpdateReport {
+    pub repo_root: String,
+    pub skills: Vec<String>,
+    pub status: String, // "updated" | "up-to-date" | "skipped-dirty" | "would-pull" | "error"
+    pub detail: String,
+    pub backup_ref: Option<String>,
+}
+
+fn default_true() -> bool {
+    true
+}
+
+pub fn default_skill_roots_vec() -> Vec<String> {
+    let mut roots = Vec::new();
+    if let Some(home) = dirs::home_dir() {
+        roots.push(home.join(".gemini").join("config").join("skills").to_string_lossy().to_string());
+        roots.push(home.join(".gemini").join("antigravity").join("skills").to_string_lossy().to_string());
+        roots.push(home.join(".agents").join("skills").to_string_lossy().to_string());
+    }
+    #[cfg(target_os = "windows")]
+    {
+        roots.push(r"D:\office-tools\dev tool\external-skills".to_string());
+    }
+    #[cfg(not(target_os = "windows"))]
+    {
+        if let Some(home) = dirs::home_dir() {
+            roots.push(home.join("external-skills").to_string_lossy().to_string());
+        }
+    }
+    roots
+}
+
 /// 自动检查机制配置（定时检查 + 固定间隔检查 + 电脑资源闲时自动检查）
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -172,6 +245,9 @@ pub struct AutoCheckConfig {
     pub notify_on_changes: bool,
     /// 自动检查时是否对工作区完全干净且可安全快进的仓库执行自动快进（默认关闭，仅提醒更安全）
     pub auto_fast_forward_clean: bool,
+    /// 后台自动检查时同步检查全局 Skill 仓库更新
+    #[serde(default = "default_true")]
+    pub include_skills: bool,
 }
 
 impl Default for AutoCheckConfig {
@@ -193,6 +269,7 @@ impl Default for AutoCheckConfig {
             idle_cooldown_minutes: 20,
             notify_on_changes: true,
             auto_fast_forward_clean: false,
+            include_skills: true,
         }
     }
 }
@@ -201,6 +278,8 @@ impl Default for AutoCheckConfig {
 #[serde(rename_all = "camelCase")]
 pub struct AppConfig {
     pub workspace_roots: Vec<String>,
+    #[serde(default = "default_skill_roots_vec")]
+    pub skill_roots: Vec<String>,
     pub max_scan_depth: usize,
     pub ignored_repo_paths: Vec<String>,
     pub github_username: String,
@@ -230,5 +309,9 @@ pub struct AutoCheckEvent {
     pub need_pull_count: usize,
     pub need_push_count: usize,
     pub conflict_count: usize,
+    #[serde(default)]
+    pub skill_updates_count: usize,
     pub snapshots: Vec<RepoSnapshot>,
+    #[serde(default)]
+    pub skills: Vec<SkillSnapshot>,
 }

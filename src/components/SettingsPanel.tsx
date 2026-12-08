@@ -26,6 +26,7 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
   onSaveConfig,
 }) => {
   const [manualRoot, setManualRoot] = useState("");
+  const [manualSkillRoot, setManualSkillRoot] = useState("");
   const [username, setUsername] = useState(config.githubUsername);
   const [email, setEmail] = useState(config.noreplyEmail);
   const [maxSize, setMaxSize] = useState(config.maxFileSizeMb);
@@ -50,6 +51,20 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
     await onSaveConfig({
       ...config,
       workspaceRoots: config.workspaceRoots.filter((r) => r !== root),
+    });
+  };
+
+  const addSkillRoot = async () => {
+    const trimmed = manualSkillRoot.trim();
+    if (!trimmed || config.skillRoots.includes(trimmed)) return;
+    setManualSkillRoot("");
+    await onSaveConfig({ ...config, skillRoots: [...config.skillRoots, trimmed] });
+  };
+
+  const removeSkillRoot = async (root: string) => {
+    await onSaveConfig({
+      ...config,
+      skillRoots: config.skillRoots.filter((r) => r !== root),
     });
   };
 
@@ -172,6 +187,42 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
             onChange={(e) => setManualRoot(e.target.value)}
           />
           <button type="button" className="btn btn-sm" onClick={() => void addManualRoot()}>
+            添加路径
+          </button>
+        </div>
+      </div>
+
+      {/* 全局 Skill 监控目录 */}
+      <div className="panel-card">
+        <div className="panel-heading">
+          <span>全局 Skill 扫描根目录（支持 Junction / Symlink 穿透）</span>
+        </div>
+
+        <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
+          {config.skillRoots.map((root) => (
+            <div key={root} className="file-row">
+              <span>{root}</span>
+              <button
+                type="button"
+                className="btn btn-sm btn-danger"
+                onClick={() => void removeSkillRoot(root)}
+                aria-label={`移除 Skill 目录 ${root}`}
+              >
+                <Trash2 size={11} />
+              </button>
+            </div>
+          ))}
+        </div>
+
+        <div style={{ display: "flex", gap: 8 }}>
+          <input
+            type="text"
+            className="text-input"
+            placeholder="新增 Skill 目录（如 D:\office-tools\dev tool\external-skills 或 ~/external-skills）"
+            value={manualSkillRoot}
+            onChange={(e) => setManualSkillRoot(e.target.value)}
+          />
+          <button type="button" className="btn btn-sm" onClick={() => void addSkillRoot()}>
             添加路径
           </button>
         </div>

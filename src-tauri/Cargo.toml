@@ -1,6 +1,6 @@
 [package]
 name = "reposync"
-version = "0.1.1"
+version = "0.2.0"
 description = "Cross-platform (Windows & macOS) dual-machine Git workspace synchronizer governed by tech-orator pre-commit -> PR Squash & Merge rules"
 authors = ["fakerUNcode"]
 edition = "2021"

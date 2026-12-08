@@ -6,10 +6,11 @@ import {
   RefreshCw,
   Settings,
   ShieldAlert,
+  Sparkles,
   ArrowDownToLine,
   ArrowUpFromLine,
 } from "lucide-react";
-import type { RepoSnapshot } from "../types/repo";
+import type { RepoSnapshot, SkillSnapshot } from "../types/repo";
 import { SwitchControl } from "./SwitchControl";
 
 export type ActiveView =
@@ -17,6 +18,7 @@ export type ActiveView =
   | "need_pull"
   | "need_push"
   | "attention"
+  | "skills"
   | "auto_check"
   | "settings";
 
@@ -24,6 +26,7 @@ interface SidebarProps {
   activeView: ActiveView;
   onSelectView: (view: ActiveView) => void;
   repos: RepoSnapshot[];
+  skills: SkillSnapshot[];
   autostartEnabled: boolean;
   autostartBusy: boolean;
   onToggleAutostart: (next: boolean) => void;
@@ -37,6 +40,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
   activeView,
   onSelectView,
   repos,
+  skills,
   autostartEnabled,
   autostartBusy,
   onToggleAutostart,
@@ -57,6 +61,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
       r.health === "guardrail_blocked" ||
       r.health === "upstream_only"
   ).length;
+  const skillUpdateCount = skills.filter((s) => s.status === "update_available").length;
 
   return (
     <aside className="sidebar" aria-label="主导航">
@@ -153,8 +158,23 @@ export const Sidebar: React.FC<SidebarProps> = ({
         </button>
       </div>
 
-      <nav className="nav-section" aria-label="系统与调度">
-        <div className="nav-label">自动化与设置</div>
+      <nav className="nav-section" aria-label="自动化与设置">
+        <div className="nav-label">技能、自动化与设置</div>
+        <button
+          type="button"
+          className="nav-item"
+          data-active={activeView === "skills"}
+          onClick={() => onSelectView("skills")}
+        >
+          <span className="nav-item-left">
+            <Sparkles size={15} />
+            <span>全局 Skill 更新</span>
+          </span>
+          <span className="nav-count" data-tone={skillUpdateCount > 0 ? "ff" : undefined}>
+            {skillUpdateCount > 0 ? skillUpdateCount : skills.length}
+          </span>
+        </button>
+
         <button
           type="button"
           className="nav-item"

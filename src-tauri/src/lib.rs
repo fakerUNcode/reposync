@@ -5,11 +5,12 @@ mod git_engine;
 mod guardrails;
 mod models;
 mod scheduler;
+mod skill_manager;
 
 use crate::config::{load_config, save_config};
 use crate::models::{
-    ActionResult, AppConfig, BackupRef, CommitEntry, RepoHealth, RepoSnapshot, StashEntry,
-    SyncPlanItem, SystemMetrics,
+    ActionResult, AppConfig, BackupRef, CommitEntry, RepoHealth, RepoSnapshot, SkillSnapshot,
+    SkillUpdateReport, StashEntry, SyncPlanItem, SystemMetrics,
 };
 use crate::scheduler::{collect_system_metrics, spawn_background_scheduler, SchedulerRuntime};
 use std::path::Path;
@@ -285,6 +286,37 @@ async fn execute_arrive_batch(state: State<'_, SharedState>) -> Result<Vec<Actio
 }
 
 #[tauri::command]
+async fn scan_global_skills(
+    state: State<'_, SharedState>,
+    do_fetch: bool,
+) -> Result<Vec<SkillSnapshot>, String> {
+    let cfg = state.config.lock().unwrap().clone();
+    Ok(skill_manager::scan_global_skills(&cfg, do_fetch).await)
+}
+
+#[tauri::command]
+async fn update_single_skill(
+    repo_root: String,
+    skills: Vec<String>,
+    dry_run: bool,
+) -> Result<SkillUpdateReport, String> {
+    tokio::task::spawn_blocking(move || {
+        skill_manager::update_skill_repo(&repo_root, skills, dry_run)
+    })
+    .await
+    .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+async fn update_all_skills(
+    state: State<'_, SharedState>,
+    dry_run: bool,
+) -> Result<Vec<SkillUpdateReport>, String> {
+    let cfg = state.config.lock().unwrap().clone();
+    Ok(skill_manager::update_all_skills(&cfg, dry_run).await)
+}
+
+#[tauri::command]
 fn get_system_metrics(state: State<'_, SharedState>) -> SystemMetrics {
     let cfg = state.config.lock().unwrap().clone();
     collect_system_metrics(&cfg, &state.scheduler_rt)
@@ -336,6 +368,7 @@ pub fn run() {
             let autostart_checked = handle.autolaunch().is_enabled().unwrap_or(false);
             let show_item = MenuItem::with_id(&handle, "show", "打开 RepoSync 主界面", true, None::<&str>)?;
             let check_now = MenuItem::with_id(&handle, "check_now", "一键检查全部仓库", true, None::<&str>)?;
+            let check_skills = MenuItem::with_id(&handle, "check_skills", "检查全局 Skill 更新", true, None::<&str>)?;
             let arrive_sync = MenuItem::with_id(&handle, "arrive_sync", "切机到达 一键快进同步", true, None::<&str>)?;
             let sep1 = PredefinedMenuItem::separator(&handle)?;
             let autostart_item = CheckMenuItem::with_id(
@@ -354,6 +387,7 @@ pub fn run() {
                 &[
                     &show_item,
                     &check_now,
+                    &check_skills,
                     &arrive_sync,
                     &sep1,
                     &autostart_item,
@@ -372,6 +406,10 @@ pub fn run() {
                     "check_now" => {
                         show_main_window(app_h);
                         let _ = app_h.emit("reposync://tray-action", "scan_all");
+                    }
+                    "check_skills" => {
+                        show_main_window(app_h);
+                        let _ = app_h.emit("reposync://tray-action", "scan_skills");
                     }
                     "arrive_sync" => {
                         show_main_window(app_h);
@@ -454,6 +492,9 @@ pub fn run() {
             git_install_guardrails,
             plan_sync_mode,
             execute_arrive_batch,
+            scan_global_skills,
+            update_single_skill,
+            update_all_skills,
             get_system_metrics,
             open_repo_folder,
             open_repo_terminal,

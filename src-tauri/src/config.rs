@@ -1,6 +1,6 @@
 //! 跨平台应用配置持久化模块（Windows %APPDATA%\reposync / macOS ~/Library/Application Support/reposync）
 
-use crate::models::{AppConfig, AutoCheckConfig};
+use crate::models::{default_skill_roots_vec, AppConfig, AutoCheckConfig};
 use std::fs;
 use std::path::PathBuf;
 
@@ -34,6 +34,7 @@ pub fn default_config() -> AppConfig {
 
     AppConfig {
         workspace_roots: roots,
+        skill_roots: default_skill_roots_vec(),
         max_scan_depth: 3,
         ignored_repo_paths: Vec::new(),
         github_username: "fakerUNcode".to_string(),
@@ -47,7 +48,10 @@ pub fn default_config() -> AppConfig {
 pub fn load_config() -> AppConfig {
     let path = config_file_path();
     if let Ok(content) = fs::read_to_string(&path) {
-        if let Ok(cfg) = serde_json::from_str::<AppConfig>(&content) {
+        if let Ok(mut cfg) = serde_json::from_str::<AppConfig>(&content) {
+            if cfg.skill_roots.is_empty() {
+                cfg.skill_roots = default_skill_roots_vec();
+            }
             return cfg;
         }
     }
@@ -64,4 +68,38 @@ pub fn save_config(cfg: &AppConfig) -> Result<(), String> {
     let json = serde_json::to_string_pretty(cfg).map_err(|e| format!("序列化配置失败: {e}"))?;
     fs::write(&path, json).map_err(|e| format!("写入配置失败: {e}"))?;
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn loads_legacy_config_without_skill_fields() {
+        let legacy_json = r#"{
+          "workspaceRoots": ["D:\\workspace"],
+          "maxScanDepth": 3,
+          "ignoredRepoPaths": [],
+          "githubUsername": "fakerUNcode",
+          "noreplyEmail": "162013739+fakerUNcode@users.noreply.github.com",
+          "maxFileSizeMb": 50,
+          "minimizeToTrayOnClose": true,
+          "autoCheck": {
+            "enabled": true,
+            "scheduledEnabled": true,
+            "scheduledTimes": ["09:00"],
+            "intervalEnabled": true,
+            "intervalMinutes": 30,
+            "idleEnabled": true,
+            "idleMaxCpuPercent": 25.0,
+            "idleMinUserIdleMinutes": 5,
+            "idleCooldownMinutes": 20,
+            "notifyOnChanges": true,
+            "autoFastForwardClean": false
+          }
+        }"#;
+        let parsed: AppConfig = serde_json::from_str(legacy_json).expect("legacy config parses");
+        assert!(!parsed.skill_roots.is_empty());
+        assert!(parsed.auto_check.include_skills);
+    }
 }

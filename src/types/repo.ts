@@ -113,6 +113,40 @@ export interface SyncPlanItem {
   suggestedCommitMessage?: string | null;
 }
 
+export type SkillStatus =
+  | "up_to_date"
+  | "update_available"
+  | "skipped_dirty"
+  | "local_static"
+  | "attention";
+
+export interface SkillSnapshot {
+  skillNames: string[];
+  mountPaths: string[];
+  repoRoot?: string | null;
+  remoteUrl?: string | null;
+  currentBranch: string;
+  ahead: number;
+  behind: number;
+  dirtyCount: number;
+  isLinkedMount: boolean;
+  latestHash: string;
+  latestDate: string;
+  latestSubject: string;
+  status: SkillStatus;
+  statusDetail: string;
+  fetchOk: boolean;
+  lastCheckedAt: string;
+}
+
+export interface SkillUpdateReport {
+  repoRoot: string;
+  skills: string[];
+  status: string;
+  detail: string;
+  backupRef?: string | null;
+}
+
 export interface AutoCheckConfig {
   enabled: boolean;
   scheduledEnabled: boolean;
@@ -125,10 +159,12 @@ export interface AutoCheckConfig {
   idleCooldownMinutes: number;
   notifyOnChanges: boolean;
   autoFastForwardClean: boolean;
+  includeSkills: boolean;
 }
 
 export interface AppConfig {
   workspaceRoots: string[];
+  skillRoots: string[];
   maxScanDepth: number;
   ignoredRepoPaths: string[];
   githubUsername: string;
@@ -154,7 +190,9 @@ export interface AutoCheckEvent {
   needPullCount: number;
   needPushCount: number;
   conflictCount: number;
+  skillUpdatesCount: number;
   snapshots: RepoSnapshot[];
+  skills: SkillSnapshot[];
 }
 
 export type ThemeChoice = "system" | "light" | "dark";
