@@ -8,10 +8,10 @@
 //! 4. 严格遵循安全守则：跳过有未提交修改的脏仓库（skipped-dirty），更新前创建 refs/sync-backup/* 回滚点，
 //!    使用 `-c http.sslbackend=openssl` + 低速容错参数执行 `git pull --ff-only`。
 
-use crate::git_engine::create_backup_ref;
+use crate::git_engine::{create_backup_ref, discover_repos, pull_ff_only};
 use crate::models::{AppConfig, SkillSnapshot, SkillStatus, SkillUpdateReport};
 use chrono::Local;
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -169,15 +169,50 @@ struct DiscoveredSkillGroup {
     is_linked: bool,
 }
 
+/// 将 HTTPS / SSH 远程 URL 归一化为 `host/owner/repo` 以便精准匹配同源仓库
+pub fn normalize_remote_url(url: &str) -> Option<String> {
+    let u = url.trim().trim_end_matches('/').trim_end_matches(".git");
+    if u.is_empty() {
+        return None;
+    }
+    if let Some(rest) = u.strip_prefix("https://").or_else(|| u.strip_prefix("http://")) {
+        return Some(rest.to_lowercase());
+    }
+    if let Some(rest) = u.strip_prefix("ssh://git@") {
+        return Some(rest.to_lowercase());
+    }
+    if let Some(rest) = u.strip_prefix("git@") {
+        return Some(rest.replacen(':', "/", 1).to_lowercase());
+    }
+    Some(u.to_lowercase())
+}
+
+/// 扫描工作区仓库，建立 `normalized_remote_url -> workspace_repo_path` 索引
+fn build_workspace_remote_index(cfg: &AppConfig) -> HashMap<String, String> {
+    let mut index = HashMap::new();
+    let ws_repos = discover_repos(&cfg.workspace_roots, cfg.max_scan_depth, &cfg.ignored_repo_paths);
+    for repo in ws_repos {
+        let out = run_git_skill(&repo, &["remote", "get-url", "origin"]);
+        if out.ok {
+            if let Some(norm) = normalize_remote_url(&out.stdout) {
+                index.insert(norm, clean_display_path(&repo));
+            }
+        }
+    }
+    index
+}
+
 /// 扫描全部配置的全局 Skill 根目录并按底层 Git 仓库聚合体检
 pub async fn scan_global_skills(cfg: &AppConfig, do_fetch: bool) -> Vec<SkillSnapshot> {
-    let roots = cfg.skill_roots.clone();
-    tokio::task::spawn_blocking(move || scan_global_skills_sync(&roots, do_fetch))
+    let cfg_clone = cfg.clone();
+    tokio::task::spawn_blocking(move || scan_global_skills_sync(&cfg_clone, do_fetch))
         .await
         .unwrap_or_default()
 }
 
-pub fn scan_global_skills_sync(roots: &[String], do_fetch: bool) -> Vec<SkillSnapshot> {
+pub fn scan_global_skills_sync(cfg: &AppConfig, do_fetch: bool) -> Vec<SkillSnapshot> {
+    let roots = &cfg.skill_roots;
+    let ws_remote_index = build_workspace_remote_index(cfg);
     let mut git_groups: BTreeMap<String, DiscoveredSkillGroup> = BTreeMap::new();
     let mut static_skills: Vec<(String, String)> = Vec::new();
     let mut seen_mounts: BTreeSet<String> = BTreeSet::new();
@@ -275,6 +310,13 @@ pub fn scan_global_skills_sync(roots: &[String], do_fetch: bool) -> Vec<SkillSna
             }
         }
 
+        let linked_workspace_repo = remote_url
+            .as_deref()
+            .and_then(normalize_remote_url)
+            .and_then(|norm| ws_remote_index.get(&norm))
+            .filter(|ws_path| ws_path.to_lowercase() != repo_root_str.to_lowercase())
+            .cloned();
+
         let (status, status_detail) =
             classify_skill_status(true, dirty_count, ahead, behind, fetch_ok);
 
@@ -282,6 +324,7 @@ pub fn scan_global_skills_sync(roots: &[String], do_fetch: bool) -> Vec<SkillSna
             skill_names: grp.names.into_iter().collect(),
             mount_paths: grp.mounts.into_iter().collect(),
             repo_root: Some(repo_root_str),
+            linked_workspace_repo,
             remote_url,
             current_branch,
             ahead,
@@ -303,6 +346,7 @@ pub fn scan_global_skills_sync(roots: &[String], do_fetch: bool) -> Vec<SkillSna
             skill_names: vec![name],
             mount_paths: vec![mount_path],
             repo_root: None,
+            linked_workspace_repo: None,
             remote_url: None,
             current_branch: "static".to_string(),
             ahead: 0,
@@ -322,11 +366,12 @@ pub fn scan_global_skills_sync(roots: &[String], do_fetch: bool) -> Vec<SkillSna
     results
 }
 
-/// 对单个 Git 托管 Skill 仓库执行安全 `pull --ff-only`（含脏工作区拦截与快照保护）
+/// 对单个 Git 托管 Skill 仓库执行安全 `pull --ff-only`（含脏工作区拦截、快照保护，以及对同源干净工作区仓库的安全联动同步）
 pub fn update_skill_repo(
     repo_root: &str,
     skills: Vec<String>,
     dry_run: bool,
+    linked_workspace_repo: Option<String>,
 ) -> SkillUpdateReport {
     let repo_path = Path::new(repo_root);
     let dirty_count = run_git_skill(repo_path, &["status", "--porcelain"])
@@ -346,18 +391,22 @@ pub fn update_skill_repo(
     }
 
     if dry_run {
+        let extra = match &linked_workspace_repo {
+            Some(ws) => format!("；并检查同源工作区仓库 {ws}（仅当干净时联动快进）"),
+            None => String::new(),
+        };
         return SkillUpdateReport {
             repo_root: repo_root.to_string(),
             skills,
             status: "would-pull".to_string(),
-            detail: "将执行 git pull --ff-only（前置创建 refs/sync-backup 快照）".to_string(),
+            detail: format!("将执行 git pull --ff-only（前置创建 refs/sync-backup 快照）{extra}"),
             backup_ref: None,
         };
     }
 
     let backup_ref = create_backup_ref(repo_path, "skill");
     let pull = run_git_skill(repo_path, &["pull", "--ff-only"]);
-    let combined = if !pull.stdout.is_empty() {
+    let mut combined = if !pull.stdout.is_empty() {
         pull.stdout
     } else {
         pull.stderr
@@ -371,6 +420,33 @@ pub fn update_skill_repo(
     } else {
         "error".to_string()
     };
+
+    // 若存在指向同一远程的独立本地工作区仓库（如 D:\workspace\tech-orator），仅在其完全干净时安全联动快进，绝不干扰脏工作区！
+    if pull.ok {
+        if let Some(ws_path_str) = linked_workspace_repo {
+            let ws_path = Path::new(&ws_path_str);
+            let ws_dirty = run_git_skill(ws_path, &["status", "--porcelain"])
+                .stdout
+                .lines()
+                .filter(|l| !l.trim().is_empty())
+                .count();
+            if ws_dirty > 0 {
+                combined.push_str(&format!(
+                    " | 同源工作区仓库({ws_path_str})含 {ws_dirty} 个未提交改动，已隔离跳过不覆盖"
+                ));
+            } else {
+                let ws_res = pull_ff_only(ws_path);
+                if ws_res.ok {
+                    combined.push_str(&format!(" | 已安全联动同步同源工作区仓库({ws_path_str})"));
+                } else {
+                    combined.push_str(&format!(
+                        " | 同源工作区仓库未自动同步({})",
+                        ws_res.message
+                    ));
+                }
+            }
+        }
+    }
 
     SkillUpdateReport {
         repo_root: repo_root.to_string(),
@@ -388,8 +464,11 @@ pub async fn update_all_skills(cfg: &AppConfig, dry_run: bool) -> Vec<SkillUpdat
     for s in snapshots {
         if let Some(root) = s.repo_root {
             let skills = s.skill_names;
-            if let Ok(rep) =
-                tokio::task::spawn_blocking(move || update_skill_repo(&root, skills, dry_run)).await
+            let linked_ws = s.linked_workspace_repo;
+            if let Ok(rep) = tokio::task::spawn_blocking(move || {
+                update_skill_repo(&root, skills, dry_run, linked_ws)
+            })
+            .await
             {
                 reports.push(rep);
             }
@@ -410,6 +489,18 @@ mod tests {
         assert_eq!(classify_skill_status(true, 0, 1, 2, true).0, SkillStatus::Attention);
         assert_eq!(classify_skill_status(true, 0, 0, 3, true).0, SkillStatus::UpdateAvailable);
         assert_eq!(classify_skill_status(true, 0, 0, 0, true).0, SkillStatus::UpToDate);
+    }
+
+    #[test]
+    fn normalizes_https_and_ssh_remote_urls_equally() {
+        assert_eq!(
+            normalize_remote_url("https://github.com/fakerUNcode/tech-orator.git"),
+            normalize_remote_url("git@github.com:fakeruncode/tech-orator")
+        );
+        assert_eq!(
+            normalize_remote_url("https://github.com/fakerUNcode/tech-orator/"),
+            Some("github.com/fakeruncode/tech-orator".to_string())
+        );
     }
 
     #[test]

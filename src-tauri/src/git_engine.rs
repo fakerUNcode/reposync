@@ -429,6 +429,18 @@ pub fn inspect_repo(repo_path: &Path, cfg: &AppConfig, do_fetch: bool) -> RepoSn
         pre_commit_behind,
         pre_commit_tree_matches_main,
     );
+    // 若远程 main 领先但本地 HEAD 或 pre-commit 文件树已与 origin/main 完全一致，
+    // 说明这是本机刚通过 PR Squash & Merge 推送的更新，仅需快进本地 main 指针！
+    if health == RepoHealth::FastForwardable && main_behind > 0 {
+        let head_matches_remote = run_git(repo_path, &["diff", "--quiet", "HEAD", &remote_default]).ok;
+        let pc_matches_remote = run_git(repo_path, &["rev-parse", "--verify", "refs/heads/pre-commit"]).ok
+            && run_git(repo_path, &["diff", "--quiet", "pre-commit", &remote_default]).ok;
+        if head_matches_remote || pc_matches_remote {
+            health_summary = format!(
+                "本机 PR 已合入远程 {default_branch}（代码一致，点“快进拉取”对齐本地 {default_branch} 指针）"
+            );
+        }
+    }
     if !fetch_ok {
         health_summary = format!("远程 fetch 失败（显示上次缓存状态）：{health_summary}");
     }

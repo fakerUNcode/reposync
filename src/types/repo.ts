@@ -124,6 +124,7 @@ export interface SkillSnapshot {
   skillNames: string[];
   mountPaths: string[];
   repoRoot?: string | null;
+  linkedWorkspaceRepo?: string | null;
   remoteUrl?: string | null;
   currentBranch: string;
   ahead: number;

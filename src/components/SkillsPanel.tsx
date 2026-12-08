@@ -162,6 +162,11 @@ export const SkillsPanel: React.FC<SkillsPanelProps> = ({
               <div className="repo-meta">
                 <span>{s.statusDetail}</span>
                 {s.repoRoot && <span>仓库：{s.repoRoot}</span>}
+                {s.linkedWorkspaceRepo && (
+                  <span className="mono-pill" title="更新此 Skill 时，若同源工作区仓库干净将自动联动快进；若有未提交修改则严格隔离不覆盖">
+                    联动工作区：{s.linkedWorkspaceRepo}
+                  </span>
+                )}
               </div>
 
               <div className="repo-commit-line" title={s.mountPaths.join(" | ")}>
