@@ -339,7 +339,10 @@ export const App: React.FC = () => {
         <header className="floating-topbar">
           <div className="topbar-title-group">
             <h1 className="topbar-title">{headerTitle[activeView]}</h1>
-            <div className="topbar-sub">
+            <div
+              className="topbar-sub"
+              title={`监控目录 ${config.workspaceRoots.join(" , ")} | 治理模式 pre-commit → PR Squash & Merge`}
+            >
               监控目录 {config.workspaceRoots.join(" , ")} | 治理模式 pre-commit → PR Squash &amp; Merge
             </div>
           </div>

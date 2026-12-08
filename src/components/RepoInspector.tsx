@@ -116,6 +116,10 @@ export const RepoInspector: React.FC<RepoInspectorProps> = ({
 
   return (
     <aside className="inspector-pane" aria-label="仓库全功能操作台">
+      <div className="inspector-banner">
+        <span>当前选中仓库操作台</span>
+        <span className="mono-pill">{repo.currentBranch}</span>
+      </div>
       <div className="panel-card">
         <div className="panel-heading">
           <span>{repo.name}</span>
