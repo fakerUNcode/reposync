@@ -82,8 +82,18 @@ export const api = {
 
   scanGlobalSkills: (doFetch: boolean) =>
     invoke<SkillSnapshot[]>("scan_global_skills", { doFetch }),
-  updateSingleSkill: (repoRoot: string, skills: string[], dryRun: boolean) =>
-    invoke<SkillUpdateReport>("update_single_skill", { repoRoot, skills, dryRun }),
+  updateSingleSkill: (
+    repoRoot: string,
+    skills: string[],
+    dryRun: boolean,
+    linkedWorkspaceRepo?: string | null
+  ) =>
+    invoke<SkillUpdateReport>("update_single_skill", {
+      repoRoot,
+      skills,
+      dryRun,
+      linkedWorkspaceRepo: linkedWorkspaceRepo ?? null,
+    }),
   updateAllSkills: (dryRun: boolean) =>
     invoke<SkillUpdateReport[]>("update_all_skills", { dryRun }),
 

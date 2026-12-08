@@ -141,10 +141,15 @@ export const App: React.FC = () => {
     if (!isTauriRuntime() || !skill.repoRoot) return;
     setSkillsBusy(true);
     try {
-      const rep = await api.updateSingleSkill(skill.repoRoot, skill.skillNames, false);
+      const rep = await api.updateSingleSkill(
+        skill.repoRoot,
+        skill.skillNames,
+        false,
+        skill.linkedWorkspaceRepo
+      );
       setSkillReports([rep]);
       showToast(rep.status !== "error", `${skill.skillNames.join(", ")}：${rep.detail}`);
-      await scanSkills(false);
+      await Promise.all([scanSkills(false), scanWorkspace(false)]);
     } catch (e) {
       showToast(false, `更新 Skill 失败: ${String(e)}`);
     } finally {
@@ -166,7 +171,7 @@ export const App: React.FC = () => {
           ? `Dry-Run 预览：共扫描 ${reports.length} 个 Git 托管 Skill 仓库`
           : `全局 Skill 更新完成：更新 ${updatedCount} 个，异常 ${errCount} 个`
       );
-      await scanSkills(false);
+      await Promise.all([scanSkills(false), scanWorkspace(false)]);
     } catch (e) {
       showToast(false, `批量更新 Skill 失败: ${String(e)}`);
     } finally {
@@ -190,18 +195,43 @@ export const App: React.FC = () => {
     void boot();
   }, [scanWorkspace, scanSkills, refreshMetrics, showToast]);
 
-  // 窗口重新获得焦点时自动刷新本地状态（15 秒防抖，无网络开销，避免外部终端操作导致界面状态滞后）
+  // 窗口重新获得焦点（1.5 秒防抖）及窗口可见时每 6 秒执行一次纯本地无网络状态同步，
+  // 确保外部终端或 Agent 自动提交后界面立即从“未提交”变为最新状态
   useEffect(() => {
     if (!isTauriRuntime()) return;
-    let lastFocusRefresh = Date.now();
-    const onFocus = () => {
+    let lastLocalRefresh = 0;
+    let inFlight = false;
+
+    const silentLocalRefresh = (minGapMs: number) => {
       const now = Date.now();
-      if (now - lastFocusRefresh < 15000) return;
-      lastFocusRefresh = now;
-      void api.scanAllRepos(false).then((list) => setRepos(list)).catch(() => {});
+      if (inFlight || now - lastLocalRefresh < minGapMs) return;
+      if (document.visibilityState === "hidden") return;
+      inFlight = true;
+      lastLocalRefresh = now;
+      void Promise.all([api.scanAllRepos(false), api.scanGlobalSkills(false)])
+        .then(([repoList, skillList]) => {
+          setRepos(repoList);
+          setSkills(skillList);
+        })
+        .catch(() => {})
+        .finally(() => {
+          inFlight = false;
+        });
     };
+
+    const onFocus = () => silentLocalRefresh(1500);
+    const onVis = () => {
+      if (document.visibilityState === "visible") silentLocalRefresh(1500);
+    };
+    const timer = window.setInterval(() => silentLocalRefresh(5500), 6000);
+
     window.addEventListener("focus", onFocus);
-    return () => window.removeEventListener("focus", onFocus);
+    document.addEventListener("visibilitychange", onVis);
+    return () => {
+      window.clearInterval(timer);
+      window.removeEventListener("focus", onFocus);
+      document.removeEventListener("visibilitychange", onVis);
+    };
   }, []);
 
   // 监听跨标签/窗口的主题同步事件

@@ -299,9 +299,10 @@ async fn update_single_skill(
     repo_root: String,
     skills: Vec<String>,
     dry_run: bool,
+    linked_workspace_repo: Option<String>,
 ) -> Result<SkillUpdateReport, String> {
     tokio::task::spawn_blocking(move || {
-        skill_manager::update_skill_repo(&repo_root, skills, dry_run)
+        skill_manager::update_skill_repo(&repo_root, skills, dry_run, linked_workspace_repo)
     })
     .await
     .map_err(|e| e.to_string())

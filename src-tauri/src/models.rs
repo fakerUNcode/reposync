@@ -174,6 +174,8 @@ pub struct SkillSnapshot {
     pub skill_names: Vec<String>,
     pub mount_paths: Vec<String>,
     pub repo_root: Option<String>,
+    /// 若工作区根目录中存在指向同一上游的独立克隆仓库（如 D:\workspace\tech-orator），记录其路径以便安全联动
+    pub linked_workspace_repo: Option<String>,
     pub remote_url: Option<String>,
     pub current_branch: String,
     pub ahead: u32,
