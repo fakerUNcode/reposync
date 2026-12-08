@@ -31,14 +31,22 @@ struct CmdOutput {
     stderr: String,
 }
 
-/// 统一执行 git 命令（跨平台无弹窗、非交互、UTF-8 中文路径不转义）
+/// 统一执行 git 命令（跨平台无弹窗、非交互、UTF-8 中文路径不转义、Windows OpenSSL 抗断连）
 fn run_git(repo_path: &Path, args: &[&str]) -> CmdOutput {
     let mut cmd = Command::new("git");
     cmd.arg("-c")
         .arg("core.quotepath=false")
-        .args(args)
+        .arg("-c")
+        .arg("http.version=HTTP/1.1");
+
+    #[cfg(target_os = "windows")]
+    cmd.arg("-c").arg("http.sslbackend=openssl");
+
+    cmd.args(args)
         .current_dir(repo_path)
         .env("GIT_TERMINAL_PROMPT", "0")
+        .env("GIT_HTTP_LOW_SPEED_LIMIT", "1000")
+        .env("GIT_HTTP_LOW_SPEED_TIME", "25")
         .env("GIT_SSH_COMMAND", "ssh -o BatchMode=yes -o ConnectTimeout=10");
 
     #[cfg(windows)]
@@ -56,6 +64,64 @@ fn run_git(repo_path: &Path, args: &[&str]) -> CmdOutput {
             stderr: format!("无法启动 git 进程: {e}"),
         },
     }
+}
+
+/// 检测仓库的主分支名（优先 main，其次 master）
+fn detect_default_branch(repo_path: &Path) -> String {
+    if run_git(repo_path, &["rev-parse", "--verify", "refs/heads/main"]).ok
+        || run_git(repo_path, &["rev-parse", "--verify", "refs/remotes/origin/main"]).ok
+    {
+        return "main".to_string();
+    }
+    if run_git(repo_path, &["rev-parse", "--verify", "refs/heads/master"]).ok
+        || run_git(repo_path, &["rev-parse", "--verify", "refs/remotes/origin/master"]).ok
+    {
+        return "master".to_string();
+    }
+    "main".to_string()
+}
+
+/// 精准判断本地 pre-commit 是否不含尚未合入主分支的真实改动
+/// （同时兼容：祖先关系、树完全一致、或所有独有提交均已通过 Squash Merge 等价合入）
+fn is_pre_commit_safely_merged(repo_path: &Path, default_branch: &str) -> bool {
+    if !run_git(repo_path, &["rev-parse", "--verify", "refs/heads/pre-commit"]).ok {
+        return true;
+    }
+    if !run_git(
+        repo_path,
+        &["rev-parse", "--verify", &format!("refs/heads/{default_branch}")],
+    )
+    .ok
+    {
+        return false;
+    }
+    // 1. pre-commit 是 main 的祖先（或同一提交）
+    if run_git(repo_path, &["merge-base", "--is-ancestor", "pre-commit", default_branch]).ok {
+        return true;
+    }
+    // 2. pre-commit 与 main 文件树完全一致（典型刚完成一次 Squash Merge）
+    if run_git(repo_path, &["diff", "--quiet", default_branch, "pre-commit"]).ok {
+        return true;
+    }
+    // 3. pre-commit 与 origin/main 文件树完全一致
+    let remote_default = format!("origin/{default_branch}");
+    if run_git(repo_path, &["rev-parse", "--verify", &remote_default]).ok
+        && run_git(repo_path, &["diff", "--quiet", &remote_default, "pre-commit"]).ok
+    {
+        return true;
+    }
+    // 4. git cherry 检查：若 pre-commit 相对于 main 的所有提交均已补丁等价合入（无 '+' 行），则安全
+    let cherry = run_git(repo_path, &["cherry", default_branch, "pre-commit"]);
+    if cherry.ok {
+        let has_unmerged = cherry
+            .stdout
+            .lines()
+            .any(|line| line.trim_start().starts_with('+'));
+        if !has_unmerged {
+            return true;
+        }
+    }
+    false
 }
 
 /// 统一执行 gh CLI 命令
@@ -308,23 +374,23 @@ pub fn inspect_repo(repo_path: &Path, cfg: &AppConfig, do_fetch: bool) -> RepoSn
         });
     }
 
-    let (main_ahead, main_behind) = rev_list_counts(repo_path, "main", "origin/main")
-        .or_else(|| rev_list_counts(repo_path, "master", "origin/master"))
-        .unwrap_or((0, 0));
+    let default_branch = detect_default_branch(repo_path);
+    let remote_default = format!("origin/{default_branch}");
+
+    let (main_ahead, main_behind) =
+        rev_list_counts(repo_path, &default_branch, &remote_default).unwrap_or((0, 0));
 
     let (pre_commit_ahead, pre_commit_behind) =
         rev_list_counts(repo_path, "pre-commit", "origin/pre-commit").unwrap_or((0, 0));
 
-    // 判断 pre-commit 与 main 文件树是否一致（识别 Squash & Merge 后的伪分叉！）
-    let pre_commit_tree_matches_main = {
-        let diff_out = run_git(repo_path, &["diff", "--quiet", "main", "pre-commit"]);
-        diff_out.ok
-    };
+    // 判断 pre-commit 是否不含未合入主分支的真实改动（精准识别 Squash & Merge 后的伪分叉）
+    let pre_commit_tree_matches_main = is_pre_commit_safely_merged(repo_path, &default_branch);
 
     // 拉取远程尚未合并的新提交摘要（最多 5 条）
     let mut remote_new_commits = Vec::new();
     if main_behind > 0 {
-        let log_out = run_git(repo_path, &["log", "--oneline", "-n", "5", "main..origin/main"]);
+        let range = format!("{default_branch}..{remote_default}");
+        let log_out = run_git(repo_path, &["log", "--oneline", "-n", "5", &range]);
         if log_out.ok {
             remote_new_commits = log_out
                 .stdout
@@ -352,7 +418,7 @@ pub fn inspect_repo(repo_path: &Path, cfg: &AppConfig, do_fetch: bool) -> RepoSn
     );
 
     // 综合 9 类健康状态判定
-    let (health, health_summary) = classify_repo_health(
+    let (health, mut health_summary) = classify_repo_health(
         remote_name.is_some(),
         guardrails.is_owned_remote,
         guardrails.passed,
@@ -363,6 +429,9 @@ pub fn inspect_repo(repo_path: &Path, cfg: &AppConfig, do_fetch: bool) -> RepoSn
         pre_commit_behind,
         pre_commit_tree_matches_main,
     );
+    if !fetch_ok {
+        health_summary = format!("远程 fetch 失败（显示上次缓存状态）：{health_summary}");
+    }
 
     RepoSnapshot {
         name,
@@ -526,7 +595,10 @@ pub fn fetch_repo(repo_path: &Path) -> ActionResult {
     }
 }
 
-/// 动作：安全快进拉取 (git pull --ff-only) 并自动对齐无差异的 pre-commit
+/// 动作：安全快进拉取主分支并无损对齐 pre-commit
+/// - 若当前在 main/master：显式执行 `git merge --ff-only origin/<default>`（已同步则幂等成功）
+/// - 若当前停在 pre-commit 且不含未合并改动：自动安全切回 main 并快进，避免裸 `git pull --ff-only` 撞上 Squash 伪分叉报错
+/// - 若当前在其他分支：显式快进其上游跟踪分支
 pub fn pull_ff_only(repo_path: &Path) -> ActionResult {
     let mut logs = Vec::new();
     let backup_ref = create_backup_ref(repo_path, "pull");
@@ -557,44 +629,165 @@ pub fn pull_ff_only(repo_path: &Path) -> ActionResult {
         };
     }
 
-    let pull = run_git(repo_path, &["pull", "--ff-only"]);
-    if !pull.stdout.is_empty() {
-        logs.push(pull.stdout.clone());
-    }
-    if !pull.stderr.is_empty() {
-        logs.push(pull.stderr.clone());
-    }
-    if !pull.ok {
+    let default_branch = detect_default_branch(repo_path);
+    let remote_default = format!("origin/{default_branch}");
+    let cur_branch = run_git(repo_path, &["rev-parse", "--abbrev-ref", "HEAD"])
+        .stdout
+        .trim()
+        .to_string();
+
+    // 在拉取前记录 pre-commit 是否不含未合并真实改动（防止拉完 main 后树不同被误判）
+    let pre_commit_safe_before = is_pre_commit_safely_merged(repo_path, &default_branch);
+
+    // 若当前停留在已合入的 pre-commit，先安全切回主分支再快进，彻底避免撞上 Squash 伪分叉
+    let target_branch = if cur_branch == "pre-commit" && pre_commit_safe_before {
+        let co = run_git(repo_path, &["checkout", &default_branch]);
+        if !co.ok {
+            return ActionResult {
+                ok: false,
+                repo_path: repo_path.to_string_lossy().to_string(),
+                action: "pull_ff_only".to_string(),
+                message: format!("切回 {default_branch} 分支失败: {}", co.stderr),
+                logs: vec![co.stderr],
+                pr_url: None,
+                backup_ref,
+            };
+        }
+        logs.push(format!("当前 pre-commit 无未合并改动，已自动切回 {default_branch}"));
+        default_branch.clone()
+    } else {
+        cur_branch.clone()
+    };
+
+    if target_branch == default_branch {
+        if !run_git(repo_path, &["rev-parse", "--verify", &remote_default]).ok {
+            return ActionResult {
+                ok: false,
+                repo_path: repo_path.to_string_lossy().to_string(),
+                action: "pull_ff_only".to_string(),
+                message: format!("未找到远程分支 {remote_default}"),
+                logs,
+                pr_url: None,
+                backup_ref,
+            };
+        }
+
+        let (ahead, behind) =
+            rev_list_counts(repo_path, &default_branch, &remote_default).unwrap_or((0, 0));
+
+        if ahead == 0 && behind == 0 {
+            logs.push(format!("{default_branch} 已与 {remote_default} 保持最新一致"));
+        } else if ahead > 0 && behind > 0 {
+            return ActionResult {
+                ok: false,
+                repo_path: repo_path.to_string_lossy().to_string(),
+                action: "pull_ff_only".to_string(),
+                message: format!(
+                    "{default_branch} 与 {remote_default} 真实分叉（本地 +{ahead} / 远程 -{behind}），无法 fast-forward，请检查提交差异后手动处理。"
+                ),
+                logs,
+                pr_url: None,
+                backup_ref,
+            };
+        } else if behind > 0 {
+            let merge = run_git(repo_path, &["merge", "--ff-only", &remote_default]);
+            if !merge.stdout.is_empty() {
+                logs.push(merge.stdout.clone());
+            }
+            if !merge.stderr.is_empty() {
+                logs.push(merge.stderr.clone());
+            }
+            if !merge.ok {
+                return ActionResult {
+                    ok: false,
+                    repo_path: repo_path.to_string_lossy().to_string(),
+                    action: "pull_ff_only".to_string(),
+                    message: format!("快进合并 {remote_default} 失败: {}", merge.stderr),
+                    logs,
+                    pr_url: None,
+                    backup_ref,
+                };
+            }
+        }
+
+        // 仅当 pre-commit 确实不含未合并改动时，安全同步本地 pre-commit
+        let has_local_pc = run_git(repo_path, &["rev-parse", "--verify", "refs/heads/pre-commit"]).ok;
+        if has_local_pc && (pre_commit_safe_before || is_pre_commit_safely_merged(repo_path, &default_branch)) {
+            let has_remote_pc =
+                run_git(repo_path, &["rev-parse", "--verify", "refs/remotes/origin/pre-commit"]).ok;
+            // 若 origin/pre-commit 与最新 main 文件树一致，优先指向 origin/pre-commit 避免 tracking 差异，否则指向 main
+            let pc_target = if has_remote_pc
+                && run_git(repo_path, &["diff", "--quiet", &default_branch, "origin/pre-commit"]).ok
+            {
+                "origin/pre-commit"
+            } else {
+                default_branch.as_str()
+            };
+            let align = run_git(repo_path, &["branch", "-f", "pre-commit", pc_target]);
+            if align.ok {
+                logs.push(format!("已安全对齐本地 pre-commit -> {pc_target}"));
+            }
+        }
+
         return ActionResult {
-            ok: false,
+            ok: true,
             repo_path: repo_path.to_string_lossy().to_string(),
             action: "pull_ff_only".to_string(),
-            message: "无法 fast-forward（分支已分叉），请检查远程差异后手动处理。".to_string(),
+            message: if behind > 0 {
+                format!("已安全快进 {default_branch}（+{behind} 提交）并同步分支状态")
+            } else {
+                format!("{default_branch} 已是最新状态")
+            },
             logs,
             pr_url: None,
             backup_ref,
         };
     }
 
-    // 如果 pre-commit 与旧 main 无差异，同步将其对齐到 origin/pre-commit 或 main
-    let diff_check = run_git(repo_path, &["diff", "--quiet", "main", "pre-commit"]);
-    let has_remote_pc = run_git(repo_path, &["rev-parse", "--verify", "origin/pre-commit"]).ok;
-    if diff_check.ok || has_remote_pc {
-        let target = if has_remote_pc { "origin/pre-commit" } else { "main" };
-        let cur = run_git(repo_path, &["rev-parse", "--abbrev-ref", "HEAD"]).stdout;
-        if cur.trim() != "pre-commit" {
-            let align = run_git(repo_path, &["branch", "-f", "pre-commit", target]);
-            if align.ok {
-                logs.push(format!("已同步对齐本地 pre-commit -> {target}"));
-            }
-        }
+    // 非主分支（如特性分支或含未合并改动的 pre-commit）：尝试快进其上游
+    let upstream_out = run_git(
+        repo_path,
+        &["rev-parse", "--abbrev-ref", "--symbolic-full-name", "@{u}"],
+    );
+    if !upstream_out.ok || upstream_out.stdout.trim().is_empty() {
+        return ActionResult {
+            ok: false,
+            repo_path: repo_path.to_string_lossy().to_string(),
+            action: "pull_ff_only".to_string(),
+            message: format!("当前分支 {target_branch} 未绑定远程跟踪分支，请切换至 {default_branch} 后拉取。"),
+            logs,
+            pr_url: None,
+            backup_ref,
+        };
+    }
+    let upstream = upstream_out.stdout.trim();
+    let merge = run_git(repo_path, &["merge", "--ff-only", upstream]);
+    if !merge.stdout.is_empty() {
+        logs.push(merge.stdout.clone());
+    }
+    if !merge.stderr.is_empty() {
+        logs.push(merge.stderr.clone());
+    }
+    if !merge.ok {
+        return ActionResult {
+            ok: false,
+            repo_path: repo_path.to_string_lossy().to_string(),
+            action: "pull_ff_only".to_string(),
+            message: format!(
+                "当前分支 {target_branch} 与 {upstream} 已分叉，无法 fast-forward：{}",
+                merge.stderr
+            ),
+            logs,
+            pr_url: None,
+            backup_ref,
+        };
     }
 
     ActionResult {
         ok: true,
         repo_path: repo_path.to_string_lossy().to_string(),
         action: "pull_ff_only".to_string(),
-        message: "已安全快进到最新远程状态".to_string(),
+        message: format!("已安全快进 {target_branch} 至 {upstream}"),
         logs,
         pr_url: None,
         backup_ref,
@@ -606,7 +799,7 @@ pub fn align_pre_commit(repo_path: &Path, sync_remote: bool) -> ActionResult {
     let mut logs = Vec::new();
     let backup_ref = create_backup_ref(repo_path, "align-pc");
 
-    // 校验当前工作区干净且 pre-commit 相比 main 没有未合并丢失内容
+    // 校验当前工作区干净且 pre-commit 相比主分支没有未合并丢失内容
     let status = run_git(repo_path, &["status", "--porcelain"]);
     if !status.stdout.trim().is_empty() {
         return ActionResult {
@@ -620,14 +813,15 @@ pub fn align_pre_commit(repo_path: &Path, sync_remote: bool) -> ActionResult {
         };
     }
 
-    let diff_main_pc = run_git(repo_path, &["diff", "--stat", "main..pre-commit"]);
-    if !diff_main_pc.stdout.trim().is_empty() {
+    let default_branch = detect_default_branch(repo_path);
+    if !is_pre_commit_safely_merged(repo_path, &default_branch) {
+        let cherry = run_git(repo_path, &["cherry", "-v", &default_branch, "pre-commit"]);
         return ActionResult {
             ok: false,
             repo_path: repo_path.to_string_lossy().to_string(),
             action: "align_pre_commit".to_string(),
-            message: "本地 pre-commit 含尚未合入 main 的真实改动，已阻止覆盖对齐以防数据丢失。".to_string(),
-            logs: vec![diff_main_pc.stdout],
+            message: format!("本地 pre-commit 含尚未合入 {default_branch} 的真实改动，已阻止覆盖对齐以防数据丢失。"),
+            logs: vec![cherry.stdout],
             pr_url: None,
             backup_ref,
         };
@@ -635,7 +829,7 @@ pub fn align_pre_commit(repo_path: &Path, sync_remote: bool) -> ActionResult {
 
     let cur = run_git(repo_path, &["rev-parse", "--abbrev-ref", "HEAD"]).stdout;
     if cur.trim() == "pre-commit" {
-        let reset = run_git(repo_path, &["reset", "--hard", "main"]);
+        let reset = run_git(repo_path, &["reset", "--hard", &default_branch]);
         if !reset.ok {
             return ActionResult {
                 ok: false,
@@ -648,7 +842,7 @@ pub fn align_pre_commit(repo_path: &Path, sync_remote: bool) -> ActionResult {
             };
         }
     } else {
-        let bf = run_git(repo_path, &["branch", "-f", "pre-commit", "main"]);
+        let bf = run_git(repo_path, &["branch", "-f", "pre-commit", &default_branch]);
         if !bf.ok {
             return ActionResult {
                 ok: false,
@@ -661,7 +855,7 @@ pub fn align_pre_commit(repo_path: &Path, sync_remote: bool) -> ActionResult {
             };
         }
     }
-    logs.push("本地 pre-commit 已对齐到 main".to_string());
+    logs.push(format!("本地 pre-commit 已对齐到 {default_branch}"));
 
     if sync_remote {
         let push = run_git(repo_path, &["push", "--force-with-lease", "origin", "pre-commit"]);
@@ -676,7 +870,7 @@ pub fn align_pre_commit(repo_path: &Path, sync_remote: bool) -> ActionResult {
                 backup_ref,
             };
         }
-        logs.push("远程 origin/pre-commit 已通过 --force-with-lease 对齐到 main".to_string());
+        logs.push(format!("远程 origin/pre-commit 已通过 --force-with-lease 对齐到 {default_branch}"));
     }
 
     ActionResult {
@@ -1497,5 +1691,62 @@ mod tests {
             classify_repo_health(true, true, true, false, 0, 0, 0, 0, true).0,
             RepoHealth::Synced
         );
+    }
+
+    #[test]
+    fn pull_ff_only_succeeds_from_merged_pre_commit_and_blocks_unmerged_align() {
+        let root = std::env::temp_dir().join("reposync_git_engine_regression");
+        let remote = root.join("remote.git");
+        let local = root.join("local");
+        let other = root.join("other");
+        let _ = fs::remove_dir_all(&root);
+        fs::create_dir_all(&remote).unwrap();
+
+        assert!(run_git(&remote, &["init", "--bare", "-b", "main"]).ok);
+        fs::create_dir_all(&local).unwrap();
+        assert!(run_git(&local, &["init", "-b", "main"]).ok);
+        assert!(run_git(&local, &["config", "user.name", "tester"]).ok);
+        assert!(run_git(&local, &["config", "user.email", "1+tester@users.noreply.github.com"]).ok);
+        assert!(run_git(&local, &["remote", "add", "origin", remote.to_str().unwrap()]).ok);
+
+        fs::write(local.join("a.txt"), "v1\n").unwrap();
+        assert!(run_git(&local, &["add", "-A"]).ok);
+        assert!(run_git(&local, &["commit", "-m", "init"]).ok);
+        assert!(run_git(&local, &["push", "-u", "origin", "main"]).ok);
+        assert!(run_git(&local, &["checkout", "-b", "pre-commit"]).ok);
+        assert!(run_git(&local, &["push", "-u", "origin", "pre-commit"]).ok);
+
+        // 模拟另一台电脑推进 origin/main（如完成 PR Squash & Merge）
+        let clone_out = Command::new("git")
+            .args(["clone", remote.to_str().unwrap(), other.to_str().unwrap()])
+            .output()
+            .unwrap();
+        assert!(clone_out.status.success());
+        assert!(run_git(&other, &["config", "user.name", "tester"]).ok);
+        assert!(run_git(&other, &["config", "user.email", "1+tester@users.noreply.github.com"]).ok);
+        fs::write(other.join("a.txt"), "v2\n").unwrap();
+        assert!(run_git(&other, &["add", "-A"]).ok);
+        assert!(run_git(&other, &["commit", "-m", "squash pr"]).ok);
+        assert!(run_git(&other, &["push", "origin", "main"]).ok);
+
+        // 本机当前停留在旧 pre-commit（无未合并改动），执行 pull_ff_only 必须自动切回 main 并成功快进
+        let res = pull_ff_only(&local);
+        assert!(res.ok, "expected pull_ff_only to succeed, got: {}", res.message);
+        assert_eq!(run_git(&local, &["rev-parse", "--abbrev-ref", "HEAD"]).stdout.trim(), "main");
+        assert_eq!(fs::read_to_string(local.join("a.txt")).unwrap().trim(), "v2");
+
+        // 再次调用 pull_ff_only 必须幂等成功（绝不误报“无法 fast-forward”）
+        let res2 = pull_ff_only(&local);
+        assert!(res2.ok, "expected idempotent pull_ff_only to succeed: {}", res2.message);
+
+        // 若 pre-commit 存在真实未合并新提交，align_pre_commit 必须拦截保护数据
+        assert!(run_git(&local, &["checkout", "pre-commit"]).ok);
+        fs::write(local.join("unmerged.txt"), "wip\n").unwrap();
+        assert!(run_git(&local, &["add", "-A"]).ok);
+        assert!(run_git(&local, &["commit", "-m", "local wip"]).ok);
+        let blocked = align_pre_commit(&local, false);
+        assert!(!blocked.ok, "align_pre_commit must block when pre-commit has unmerged commits");
+
+        let _ = fs::remove_dir_all(&root);
     }
 }
