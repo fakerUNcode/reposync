@@ -131,6 +131,20 @@ export const AutoCheckPanel: React.FC<AutoCheckPanelProps> = ({
 
         <div className="setting-row">
           <div>
+            <div style={{ fontWeight: 500 }}>自动检查时一并检查全局 Skill 更新</div>
+            <div style={{ fontSize: 12, color: "var(--ink-secondary)" }}>
+              同时扫描 ~/.gemini/config/skills 与外置 Skill 仓库是否有上游新版本。
+            </div>
+          </div>
+          <SwitchControl
+            checked={ac.includeSkills}
+            ariaLabel="自动检查时检查全局 Skill 更新"
+            onChange={(v) => patchAutoCheck({ includeSkills: v })}
+          />
+        </div>
+
+        <div className="setting-row">
+          <div>
             <div style={{ fontWeight: 500 }}>自动快进完全干净的落后仓库（谨慎开启）</div>
             <div style={{ fontSize: 12, color: "var(--ink-secondary)" }}>
               仅当工作区零改动且满足 --ff-only 时自动拉取；默认关闭（仅通知，由你一键确认）。

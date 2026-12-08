@@ -7,6 +7,7 @@ import { RepoInspector } from "./components/RepoInspector";
 import { RepoList } from "./components/RepoList";
 import { SettingsPanel } from "./components/SettingsPanel";
 import { Sidebar, type ActiveView } from "./components/Sidebar";
+import { SkillsPanel } from "./components/SkillsPanel";
 import { api, isTauriRuntime } from "./lib/api";
 import { applyTheme, getStoredTheme } from "./lib/theme";
 import type {
@@ -14,6 +15,8 @@ import type {
   AppConfig,
   AutoCheckEvent,
   RepoSnapshot,
+  SkillSnapshot,
+  SkillUpdateReport,
   SyncPlanItem,
   SystemMetrics,
   ThemeChoice,
@@ -21,6 +24,10 @@ import type {
 
 const FALLBACK_CONFIG: AppConfig = {
   workspaceRoots: ["D:\\workspace"],
+  skillRoots: [
+    "C:\\Users\\starl\\.gemini\\config\\skills",
+    "D:\\office-tools\\dev tool\\external-skills",
+  ],
   maxScanDepth: 3,
   ignoredRepoPaths: [],
   githubUsername: "fakerUNcode",
@@ -39,6 +46,7 @@ const FALLBACK_CONFIG: AppConfig = {
     idleCooldownMinutes: 20,
     notifyOnChanges: true,
     autoFastForwardClean: false,
+    includeSkills: true,
   },
 };
 
@@ -46,6 +54,9 @@ export const App: React.FC = () => {
   const [activeView, setActiveView] = useState<ActiveView>("all");
   const [config, setConfig] = useState<AppConfig>(FALLBACK_CONFIG);
   const [repos, setRepos] = useState<RepoSnapshot[]>([]);
+  const [skills, setSkills] = useState<SkillSnapshot[]>([]);
+  const [skillReports, setSkillReports] = useState<SkillUpdateReport[]>([]);
+  const [skillsBusy, setSkillsBusy] = useState(false);
   const [selectedPath, setSelectedPath] = useState<string | null>(null);
   const [searchQuery, setSearchQuery] = useState("");
   const [scanning, setScanning] = useState(false);
@@ -103,6 +114,66 @@ export const App: React.FC = () => {
     [showToast]
   );
 
+  const scanSkills = useCallback(
+    async (doFetch: boolean) => {
+      if (!isTauriRuntime()) return;
+      setSkillsBusy(true);
+      try {
+        const list = await api.scanGlobalSkills(doFetch);
+        setSkills(list);
+        if (doFetch) {
+          const updatable = list.filter((s) => s.status === "update_available").length;
+          showToast(
+            true,
+            `已检查 ${list.length} 个全局 Skill 组，发现 ${updatable} 个可更新`
+          );
+        }
+      } catch (e) {
+        showToast(false, `检查全局 Skill 失败: ${String(e)}`);
+      } finally {
+        setSkillsBusy(false);
+      }
+    },
+    [showToast]
+  );
+
+  const handleUpdateSingleSkill = async (skill: SkillSnapshot) => {
+    if (!isTauriRuntime() || !skill.repoRoot) return;
+    setSkillsBusy(true);
+    try {
+      const rep = await api.updateSingleSkill(skill.repoRoot, skill.skillNames, false);
+      setSkillReports([rep]);
+      showToast(rep.status !== "error", `${skill.skillNames.join(", ")}：${rep.detail}`);
+      await scanSkills(false);
+    } catch (e) {
+      showToast(false, `更新 Skill 失败: ${String(e)}`);
+    } finally {
+      setSkillsBusy(false);
+    }
+  };
+
+  const handleUpdateAllSkills = async (dryRun: boolean) => {
+    if (!isTauriRuntime()) return;
+    setSkillsBusy(true);
+    try {
+      const reports = await api.updateAllSkills(dryRun);
+      setSkillReports(reports);
+      const errCount = reports.filter((r) => r.status === "error").length;
+      const updatedCount = reports.filter((r) => r.status === "updated").length;
+      showToast(
+        errCount === 0,
+        dryRun
+          ? `Dry-Run 预览：共扫描 ${reports.length} 个 Git 托管 Skill 仓库`
+          : `全局 Skill 更新完成：更新 ${updatedCount} 个，异常 ${errCount} 个`
+      );
+      await scanSkills(false);
+    } catch (e) {
+      showToast(false, `批量更新 Skill 失败: ${String(e)}`);
+    } finally {
+      setSkillsBusy(false);
+    }
+  };
+
   // 初始化配置、开机自启状态与首次扫描
   useEffect(() => {
     const boot = async () => {
@@ -111,13 +182,13 @@ export const App: React.FC = () => {
         const [cfg, auto] = await Promise.all([api.getConfig(), api.getAutostartEnabled()]);
         setConfig(cfg);
         setAutostartEnabled(auto);
-        await Promise.all([scanWorkspace(false), refreshMetrics()]);
+        await Promise.all([scanWorkspace(false), scanSkills(false), refreshMetrics()]);
       } catch (e) {
         showToast(false, `初始化失败: ${String(e)}`);
       }
     };
     void boot();
-  }, [scanWorkspace, refreshMetrics, showToast]);
+  }, [scanWorkspace, scanSkills, refreshMetrics, showToast]);
 
   // 监听跨标签/窗口的主题同步事件
   useEffect(() => {
@@ -139,9 +210,12 @@ export const App: React.FC = () => {
 
     void listen<AutoCheckEvent>("reposync://auto-check-complete", (ev) => {
       setRepos(ev.payload.snapshots);
+      if (ev.payload.skills && ev.payload.skills.length > 0) {
+        setSkills(ev.payload.skills);
+      }
       showToast(
         true,
-        `${ev.payload.trigger}完成：待拉取 ${ev.payload.needPullCount}，待推送 ${ev.payload.needPushCount}，需处理 ${ev.payload.conflictCount}`
+        `${ev.payload.trigger}完成：待拉取 ${ev.payload.needPullCount}，待推送 ${ev.payload.needPushCount}，需处理 ${ev.payload.conflictCount}，Skill 可更新 ${ev.payload.skillUpdatesCount ?? 0}`
       );
       void refreshMetrics();
     }).then((u) => unlisteners.push(u));
@@ -154,6 +228,9 @@ export const App: React.FC = () => {
     void listen<string>("reposync://tray-action", (ev) => {
       if (ev.payload === "scan_all") {
         void scanWorkspace(true);
+      } else if (ev.payload === "scan_skills") {
+        setActiveView("skills");
+        void scanSkills(true);
       } else if (ev.payload === "arrive_sync") {
         void openDryRun("arrive");
       }
@@ -162,7 +239,7 @@ export const App: React.FC = () => {
     return () => {
       unlisteners.forEach((fn) => fn());
     };
-  }, [refreshMetrics, scanWorkspace, showToast]);
+  }, [refreshMetrics, scanWorkspace, scanSkills, showToast]);
 
   const handleThemeChange = (next: ThemeChoice) => {
     setTheme(next);
@@ -310,6 +387,7 @@ export const App: React.FC = () => {
     need_pull: "待拉取快进与分支对齐",
     need_push: "待按 Skill 规范推送并合并",
     attention: "冲突风险、安全门禁与第三方上游",
+    skills: "全局 Skill 仓库管理与一键更新",
     auto_check: "自动检查机制（定时 / 间隔 / 电脑资源闲时）",
     settings: "工作区与治理设置",
   };
@@ -326,13 +404,14 @@ export const App: React.FC = () => {
         activeView={activeView}
         onSelectView={setActiveView}
         repos={repos}
+        skills={skills}
         autostartEnabled={autostartEnabled}
         autostartBusy={autostartBusy}
         onToggleAutostart={(v) => void handleToggleAutostart(v)}
         autoCheckEnabled={config.autoCheck.enabled}
         onOpenArriveDryRun={() => void openDryRun("arrive")}
         onOpenLeaveDryRun={() => void openDryRun("leave")}
-        busyGlobal={scanning || dryRunExecuting}
+        busyGlobal={scanning || dryRunExecuting || skillsBusy}
       />
 
       <main className="main-area">
@@ -421,6 +500,18 @@ export const App: React.FC = () => {
               }
             />
           </div>
+        )}
+
+        {activeView === "skills" && (
+          <SkillsPanel
+            skills={skills}
+            skillRoots={config.skillRoots}
+            busy={skillsBusy}
+            lastReports={skillReports}
+            onScanSkills={scanSkills}
+            onUpdateSingle={handleUpdateSingleSkill}
+            onUpdateAll={handleUpdateAllSkills}
+          />
         )}
 
         {activeView === "auto_check" && (

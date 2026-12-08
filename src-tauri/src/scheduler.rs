@@ -6,7 +6,8 @@
 //! 3. 电脑资源闲时自动检查（CPU 占用低于阈值 + 键鼠无输入空闲超时 + 冷却防抖）
 
 use crate::git_engine::{pull_ff_only, scan_workspace};
-use crate::models::{AppConfig, AutoCheckEvent, RepoHealth, SystemMetrics};
+use crate::models::{AppConfig, AutoCheckEvent, RepoHealth, SkillStatus, SystemMetrics};
+use crate::skill_manager::scan_global_skills;
 use chrono::{DateTime, Local};
 use std::collections::HashSet;
 use std::path::Path;
@@ -199,6 +200,15 @@ pub fn spawn_background_scheduler(
 
             if let Some((trigger_label, schedule_key)) = trigger_decision {
                 let mut snapshots = scan_workspace(&cfg_snapshot, true).await;
+                let skills = if cfg_snapshot.auto_check.include_skills {
+                    scan_global_skills(&cfg_snapshot, true).await
+                } else {
+                    Vec::new()
+                };
+                let skill_updates_count = skills
+                    .iter()
+                    .filter(|s| s.status == SkillStatus::UpdateAvailable)
+                    .count();
 
                 // 可选：用户显式开启“自动快进干净仓库”时，对安全可快进仓库自动执行 ff-only
                 if cfg_snapshot.auto_check.auto_fast_forward_clean {
@@ -246,20 +256,22 @@ pub fn spawn_background_scheduler(
                     need_pull_count: need_pull,
                     need_push_count: need_push,
                     conflict_count: conflicts,
+                    skill_updates_count,
                     snapshots,
+                    skills,
                 };
                 let _ = app.emit("reposync://auto-check-complete", &event_payload);
 
                 if cfg_snapshot.auto_check.notify_on_changes
-                    && (need_pull > 0 || need_push > 0 || conflicts > 0)
+                    && (need_pull > 0 || need_push > 0 || conflicts > 0 || skill_updates_count > 0)
                 {
                     let body = format!(
-                        "{trigger_label}：待拉取 {need_pull} 个，待推送 {need_push} 个，需人工处理 {conflicts} 个"
+                        "{trigger_label}：待拉取 {need_pull} 个，待推送 {need_push} 个，需人工处理 {conflicts} 个，Skill 可更新 {skill_updates_count} 个"
                     );
                     let _ = app
                         .notification()
                         .builder()
-                        .title("RepoSync 检测到仓库更新")
+                        .title("RepoSync 检测到仓库或 Skill 更新")
                         .body(body)
                         .show();
                 }

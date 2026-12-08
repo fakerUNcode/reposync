@@ -5,6 +5,8 @@ import type {
   BackupRef,
   CommitEntry,
   RepoSnapshot,
+  SkillSnapshot,
+  SkillUpdateReport,
   StashEntry,
   SyncPlanItem,
   SystemMetrics,
@@ -77,6 +79,13 @@ export const api = {
 
   planSyncMode: (mode: "arrive" | "leave") => invoke<SyncPlanItem[]>("plan_sync_mode", { mode }),
   executeArriveBatch: () => invoke<ActionResult[]>("execute_arrive_batch"),
+
+  scanGlobalSkills: (doFetch: boolean) =>
+    invoke<SkillSnapshot[]>("scan_global_skills", { doFetch }),
+  updateSingleSkill: (repoRoot: string, skills: string[], dryRun: boolean) =>
+    invoke<SkillUpdateReport>("update_single_skill", { repoRoot, skills, dryRun }),
+  updateAllSkills: (dryRun: boolean) =>
+    invoke<SkillUpdateReport[]>("update_all_skills", { dryRun }),
 
   getSystemMetrics: () => invoke<SystemMetrics>("get_system_metrics"),
   openRepoFolder: (repoPath: string) => invoke<void>("open_repo_folder", { repoPath }),

@@ -9,6 +9,7 @@
   - 切机到达（Arrive Mode）：Dry-Run 预览并一键安全快进所有工作区干净的落后仓库，自动消除 Squash Merge 伪分叉。
   - 切机离开（Leave Mode）：Dry-Run 预览所有待上云的自有仓库，一键按 `pre-commit -> GitHub PR (Squash & Merge) -> main & pre-commit 双分支对齐` 规范推送并合并。
 - **全功能单仓 Git 控制台**：内置 Fetch、快进 Pull、暂存与提交、推送 `pre-commit`、创建 PR、Squash 合并 PR、双端对齐 `pre-commit`、分支切换与新建、Stash 暂存/恢复/删除、Diff 差异查看、提交历史、同步前本地回滚快照（`refs/sync-backup/*`）、一键安装治理钩子与匿名邮箱、打开文件夹/终端/GitHub。
+- **全局 Skill 仓库一键安全更新**：自动扫描 `~/.gemini/config/skills`、`~/.gemini/antigravity/skills`、`~/.agents/skills` 与外置 Skill 目录（Windows `D:\office-tools\dev tool\external-skills` / macOS `~/external-skills`），穿透 NTFS Junction 与 macOS 符号链接溯源 `.git` 根仓库，支持 Dry-Run 预览、OpenSSL 安全快进拉取，并自动跳过含未提交修改的目录。
 - **三模式自动检查机制**：支持自由组合**定时检查（每日时间点）**、**隔段时间自动检查（固定分钟周期）**、**电脑资源闲时自动检查（CPU 低于阈值且键鼠无操作空闲超时）**，并通过系统托盘与原生通知提醒。
 - **一键开机自启动**：基于 `tauri-plugin-autostart` 在 Windows 注册表与 macOS LaunchAgent 间一键开启或取消托盘静默自启。
 
