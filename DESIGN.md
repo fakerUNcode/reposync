@@ -40,9 +40,9 @@ colors:
     warning: "#ff9f0a"
     danger: "#ff453a"
 typography:
-  display: "'SF Pro Display', 'PingFang SC', 'Segoe UI Variable Display', 'Microsoft YaHei UI', system-ui, -apple-system, sans-serif"
-  body: "'SF Pro Text', 'PingFang SC', 'Segoe UI Variable Text', 'Microsoft YaHei UI', system-ui, -apple-system, sans-serif"
-  mono: "'SF Mono', 'JetBrains Mono', 'Cascadia Code', ui-monospace, Consolas, monospace"
+  display: "-apple-system, BlinkMacSystemFont, 'Segoe UI Variable Display', 'Segoe UI', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei UI', system-ui, sans-serif"
+  body: "-apple-system, BlinkMacSystemFont, 'Segoe UI Variable Text', 'Segoe UI', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei UI', system-ui, sans-serif"
+  mono: "ui-monospace, 'SF Mono', Menlo, Monaco, 'Cascadia Code', 'JetBrains Mono', Consolas, monospace"
 radius:
   shell: "18px"
   card: "16px"
