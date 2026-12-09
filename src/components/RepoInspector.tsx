@@ -65,7 +65,7 @@ export const RepoInspector: React.FC<RepoInspectorProps> = ({
     setSelectedFiles(repo.dirtyFiles.map((f) => f.path));
     setDiffText(null);
     void refreshDetails(repo.path);
-  }, [repo?.path, repo?.lastCheckedAt]);
+  }, [repo?.path, repo?.lastCheckedAt, repo?.latestHash, repo?.stashCount]);
 
   async function refreshDetails(repoPath: string) {
     try {

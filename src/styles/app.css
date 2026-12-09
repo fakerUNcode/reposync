@@ -26,23 +26,31 @@ textarea {
   color: inherit;
 }
 
-/* Workbench Two-Pane Layout */
+/* Static Ambient Mesh Canvas (Zero Animation Overhead, Real Glass Refraction Backdrop) */
 .app-shell {
+  position: relative;
   display: grid;
   grid-template-columns: 224px minmax(0, 1fr);
   height: 100vh;
   overflow: hidden;
-  background: var(--bg-canvas);
+  background-color: var(--bg-canvas);
+  background-image:
+    radial-gradient(640px 440px at 14% 8%, var(--mesh-glow-1), transparent 68%),
+    radial-gradient(560px 420px at 88% 12%, var(--mesh-glow-2), transparent 68%),
+    radial-gradient(600px 460px at 64% 94%, var(--mesh-glow-3), transparent 70%);
 }
 
-/* Left Matte Sidebar */
+/* Left Liquid Glass Sidebar */
 .sidebar {
   display: flex;
   flex-direction: column;
   gap: 16px;
   padding: 18px 14px 14px;
-  background: var(--bg-sidebar);
-  border-right: 1px solid var(--hairline-subtle);
+  background: var(--glass-sidebar);
+  backdrop-filter: var(--blur-glass);
+  -webkit-backdrop-filter: var(--blur-glass);
+  border-right: 1px solid var(--hairline);
+  box-shadow: inset -1px 0 0 var(--glass-border);
   overflow-y: auto;
 }
 
@@ -54,14 +62,15 @@ textarea {
 }
 
 .brand-mark {
-  width: 30px;
-  height: 30px;
-  border-radius: 8px;
-  background: var(--accent);
+  width: 32px;
+  height: 32px;
+  border-radius: 10px;
+  background: var(--liquid-cta-bg);
   color: var(--accent-ink);
   display: grid;
   place-items: center;
   flex-shrink: 0;
+  box-shadow: 0 4px 12px rgba(0, 113, 227, 0.30), inset 0 1px 0 rgba(255, 255, 255, 0.45);
 }
 
 .brand-title {
@@ -96,25 +105,25 @@ textarea {
   justify-content: space-between;
   gap: 8px;
   width: 100%;
-  padding: 8px 10px;
+  padding: 9px 11px;
   border: 1px solid transparent;
   border-radius: var(--radius-control);
   background: transparent;
   color: var(--ink-primary);
   cursor: pointer;
   text-align: left;
-  transition: background-color 120ms ease, border-color 120ms ease;
+  transition: background-color 120ms ease, border-color 120ms ease, transform 120ms ease;
 }
 
 .nav-item:hover {
-  background: var(--bg-hover);
+  background: var(--glass-control);
 }
 
 .nav-item[data-active="true"] {
-  background: var(--bg-surface);
-  border-color: var(--hairline-subtle);
-  box-shadow: var(--shadow-card);
-  font-weight: 500;
+  background: var(--glass-card-hover);
+  border-color: var(--glass-border);
+  box-shadow: var(--shadow-card), inset 0 1px 0 var(--specular-top);
+  font-weight: 600;
 }
 
 .nav-item-left {
@@ -128,9 +137,9 @@ textarea {
   font-family: var(--font-mono);
   font-variant-numeric: tabular-nums;
   font-size: 11px;
-  padding: 1px 7px;
+  padding: 1px 8px;
   border-radius: var(--radius-pill);
-  background: var(--bg-recessed);
+  background: var(--glass-recessed);
   color: var(--ink-secondary);
 }
 
@@ -165,13 +174,14 @@ textarea {
   gap: 8px;
   padding: 10px 12px;
   border-radius: var(--radius-card);
-  background: var(--bg-surface);
-  border: 1px solid var(--hairline-subtle);
+  background: var(--glass-card);
+  border: 1px solid var(--glass-border);
+  box-shadow: var(--shadow-card), inset 0 1px 0 var(--specular-top);
 }
 
 .quick-toggle-title {
   font-size: 12px;
-  font-weight: 500;
+  font-weight: 600;
 }
 
 .quick-toggle-desc {
@@ -188,7 +198,7 @@ textarea {
   overflow: hidden;
 }
 
-/* Localized Gaussian-Blur Floating Header (No Liquid Glass) */
+/* Liquid Glass Topbar */
 .floating-topbar {
   position: sticky;
   top: 0;
@@ -197,11 +207,12 @@ textarea {
   align-items: center;
   justify-content: space-between;
   gap: 12px;
-  padding: 14px 20px;
-  background: var(--bg-floating);
-  backdrop-filter: var(--blur-floating);
-  -webkit-backdrop-filter: var(--blur-floating);
-  border-bottom: 1px solid var(--hairline-subtle);
+  padding: 13px 20px;
+  background: var(--glass-topbar);
+  backdrop-filter: var(--blur-glass);
+  -webkit-backdrop-filter: var(--blur-glass);
+  border-bottom: 1px solid var(--hairline);
+  box-shadow: inset 0 -1px 0 var(--glass-border);
 }
 
 .topbar-title-group {
@@ -214,7 +225,7 @@ textarea {
 .topbar-title {
   margin: 0;
   font-family: var(--font-display);
-  font-size: 19px;
+  font-size: 18px;
   font-weight: 600;
   letter-spacing: -0.02em;
   line-height: 1.2;
@@ -235,27 +246,32 @@ textarea {
   flex-wrap: wrap;
 }
 
-/* Buttons */
+/* Liquid Glass Buttons (GPU Transform Feedback Only) */
 .btn {
   display: inline-flex;
   align-items: center;
   justify-content: center;
   gap: 6px;
-  padding: 7px 12px;
+  padding: 7px 13px;
   border-radius: var(--radius-control);
   border: 1px solid var(--hairline);
-  background: var(--bg-surface);
+  background: var(--glass-control);
   color: var(--ink-primary);
   font-size: 12.5px;
   font-weight: 500;
   cursor: pointer;
   white-space: nowrap;
-  transition: background-color 120ms ease, border-color 120ms ease, opacity 120ms ease;
+  box-shadow: inset 0 1px 0 var(--specular-top), 0 1px 2px rgba(0, 0, 0, 0.04);
+  transition: transform 120ms ease, background-color 120ms ease, opacity 120ms ease;
 }
 
 .btn:hover:not(:disabled) {
-  background: var(--bg-surface-subtle);
-  border-color: var(--ink-tertiary);
+  background: var(--glass-control-hover);
+  transform: translateY(-0.5px);
+}
+
+.btn:active:not(:disabled) {
+  transform: scale(0.98);
 }
 
 .btn:focus-visible {
@@ -264,19 +280,27 @@ textarea {
 }
 
 .btn:disabled {
-  opacity: 0.48;
+  opacity: 0.46;
   cursor: not-allowed;
 }
 
 .btn-primary {
-  background: var(--accent);
-  border-color: var(--accent);
+  background: var(--liquid-cta-bg);
+  border-color: rgba(255, 255, 255, 0.28);
   color: var(--accent-ink);
+  box-shadow: 0 6px 16px -4px rgba(0, 113, 227, 0.42), inset 0 1px 0 rgba(255, 255, 255, 0.42);
 }
 
 .btn-primary:hover:not(:disabled) {
-  background: var(--accent-hover);
-  border-color: var(--accent-hover);
+  background: var(--liquid-cta-bg);
+  filter: brightness(1.06);
+}
+
+.btn-hero {
+  padding: 10px 18px;
+  border-radius: var(--radius-pill);
+  font-size: 13.5px;
+  font-weight: 600;
 }
 
 .btn-danger {
@@ -285,24 +309,22 @@ textarea {
   background: var(--status-danger-bg);
 }
 
-.btn-danger:hover:not(:disabled) {
-  border-color: var(--status-danger);
-}
-
 .btn-subtle {
-  background: var(--bg-recessed);
+  background: var(--glass-recessed);
   border-color: transparent;
+  box-shadow: none;
 }
 
 .btn-sm {
-  padding: 5px 9px;
+  padding: 5px 10px;
   font-size: 12px;
+  border-radius: 8px;
 }
 
-/* Split Workspace Body: keep left list + right inspector side-by-side even on HiDPI scaling */
+/* Split Workspace Body (HiDPI Side-by-Side down to 820px) */
 .content-split {
   display: grid;
-  grid-template-columns: minmax(320px, 1fr) clamp(330px, 36vw, 410px);
+  grid-template-columns: minmax(320px, 1fr) clamp(330px, 36vw, 415px);
   flex: 1;
   min-height: 0;
   overflow: hidden;
@@ -325,7 +347,10 @@ textarea {
 
 .inspector-pane {
   border-left: 1px solid var(--hairline);
-  background: var(--bg-surface-subtle);
+  background: var(--glass-inspector);
+  backdrop-filter: var(--blur-glass);
+  -webkit-backdrop-filter: var(--blur-glass);
+  box-shadow: inset 1px 0 0 var(--glass-border);
   overflow-y: auto;
   padding: 14px 16px 24px;
   display: flex;
@@ -338,14 +363,58 @@ textarea {
   align-items: center;
   justify-content: space-between;
   gap: 8px;
-  padding: 0 2px 6px;
+  padding: 0 2px 8px;
   border-bottom: 1px solid var(--hairline-subtle);
   font-size: 11.5px;
   font-weight: 600;
   color: var(--ink-secondary);
 }
 
-/* Summary Strip & Search */
+/* Hero One-Click Smart Sync Liquid Glass Deck */
+.hero-glass-deck {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  flex-wrap: wrap;
+  padding: 16px 18px;
+  border-radius: var(--radius-hero);
+  background: var(--glass-hero);
+  backdrop-filter: var(--blur-glass);
+  -webkit-backdrop-filter: var(--blur-glass);
+  border: 1px solid var(--glass-border);
+  box-shadow: var(--shadow-glass), inset 0 1px 0 var(--specular-top);
+}
+
+.hero-copy {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 220px;
+  flex: 1;
+}
+
+.hero-headline {
+  margin: 0;
+  font-family: var(--font-display);
+  font-size: 16px;
+  font-weight: 600;
+  letter-spacing: -0.02em;
+}
+
+.hero-desc {
+  font-size: 12.5px;
+  color: var(--ink-secondary);
+}
+
+.hero-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+/* Toolbar & Search */
 .toolbar-row {
   display: flex;
   align-items: center;
@@ -356,12 +425,13 @@ textarea {
 
 .search-input {
   flex: 1;
-  min-width: 200px;
+  min-width: 180px;
   padding: 7px 12px;
-  border-radius: var(--radius-control);
-  border: 1px solid var(--hairline-subtle);
-  background: var(--bg-surface);
-  font-size: 13px;
+  border-radius: var(--radius-pill);
+  border: 1px solid var(--hairline);
+  background: var(--glass-card);
+  box-shadow: inset 0 1px 0 var(--specular-top);
+  font-size: 12.5px;
 }
 
 .search-input:focus {
@@ -370,54 +440,57 @@ textarea {
   box-shadow: 0 0 0 3px var(--accent-tint);
 }
 
-/* Milled Recessed Segmented Control */
+/* Recessed Glass Segmented Control */
 .segmented {
   display: inline-flex;
   padding: 3px;
   gap: 2px;
-  border-radius: 9px;
-  background: var(--bg-recessed);
+  border-radius: var(--radius-pill);
+  background: var(--glass-recessed);
   box-shadow: var(--shadow-recess);
 }
 
 .segmented button {
-  padding: 4px 10px;
+  padding: 5px 11px;
   border: none;
-  border-radius: 6px;
+  border-radius: var(--radius-pill);
   background: transparent;
   color: var(--ink-secondary);
   font-size: 12px;
   font-weight: 500;
   cursor: pointer;
+  transition: background-color 120ms ease, color 120ms ease;
 }
 
 .segmented button[data-active="true"] {
-  background: var(--bg-surface);
+  background: var(--glass-card-hover);
   color: var(--ink-primary);
-  box-shadow: var(--shadow-card);
+  box-shadow: var(--shadow-card), inset 0 1px 0 var(--specular-top);
 }
 
-/* Matte Repository Card */
+/* Translucent Crystal Repo Card (No nested backdrop-filter inside scroll for 60fps!) */
 .repo-card {
   display: flex;
   flex-direction: column;
-  gap: 10px;
+  gap: 9px;
   padding: 14px 16px;
   border-radius: var(--radius-card);
-  background: var(--bg-surface);
-  border: 1px solid var(--hairline-subtle);
-  box-shadow: var(--shadow-card);
+  background: var(--glass-card);
+  border: 1px solid var(--glass-border);
+  box-shadow: var(--shadow-card), inset 0 1px 0 var(--specular-top);
   cursor: pointer;
-  transition: border-color 120ms ease;
+  transition: background-color 120ms ease, border-color 120ms ease, transform 120ms ease;
 }
 
 .repo-card:hover {
-  border-color: var(--hairline);
+  background: var(--glass-card-hover);
+  transform: translateY(-1px);
 }
 
 .repo-card[data-selected="true"] {
+  background: var(--glass-card-hover);
   border-color: var(--accent);
-  box-shadow: 0 0 0 2px var(--accent-tint);
+  box-shadow: 0 0 0 2px var(--accent-tint), var(--shadow-card), inset 0 1px 0 var(--specular-top);
 }
 
 .repo-card-head {
@@ -430,7 +503,7 @@ textarea {
 .repo-name-row {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: 7px;
   flex-wrap: wrap;
 }
 
@@ -447,7 +520,7 @@ textarea {
   font-size: 11px;
   padding: 2px 8px;
   border-radius: var(--radius-pill);
-  background: var(--bg-recessed);
+  background: var(--glass-recessed);
   color: var(--ink-secondary);
 }
 
@@ -456,8 +529,8 @@ textarea {
   align-items: center;
   gap: 5px;
   font-size: 11.5px;
-  font-weight: 500;
-  padding: 3px 9px;
+  font-weight: 600;
+  padding: 3px 10px;
   border-radius: var(--radius-pill);
   white-space: nowrap;
 }
@@ -486,7 +559,7 @@ textarea {
 .repo-meta {
   display: flex;
   align-items: center;
-  gap: 12px;
+  gap: 10px;
   flex-wrap: wrap;
   font-size: 12px;
   color: var(--ink-secondary);
@@ -503,7 +576,8 @@ textarea {
 .repo-quick-actions {
   display: flex;
   align-items: center;
-  gap: 6px;
+  justify-content: space-between;
+  gap: 8px;
   flex-wrap: wrap;
   padding-top: 8px;
   border-top: 1px solid var(--hairline-subtle);
@@ -513,8 +587,9 @@ textarea {
 .panel-card {
   padding: 14px;
   border-radius: var(--radius-card);
-  background: var(--bg-surface);
-  border: 1px solid var(--hairline-subtle);
+  background: var(--glass-card);
+  border: 1px solid var(--glass-border);
+  box-shadow: var(--shadow-card), inset 0 1px 0 var(--specular-top);
   display: flex;
   flex-direction: column;
   gap: 10px;
@@ -549,9 +624,9 @@ textarea {
   align-items: center;
   justify-content: space-between;
   gap: 8px;
-  padding: 5px 8px;
-  border-radius: 6px;
-  background: var(--bg-surface-subtle);
+  padding: 6px 9px;
+  border-radius: 8px;
+  background: var(--glass-recessed);
   font-family: var(--font-mono);
   font-size: 11.5px;
 }
@@ -559,8 +634,8 @@ textarea {
 .code-block {
   margin: 0;
   padding: 10px 12px;
-  border-radius: 8px;
-  background: var(--bg-recessed);
+  border-radius: 10px;
+  background: var(--glass-recessed);
   font-family: var(--font-mono);
   font-size: 11.5px;
   line-height: 1.5;
@@ -573,10 +648,10 @@ textarea {
 .text-input,
 .text-area {
   width: 100%;
-  padding: 8px 10px;
+  padding: 8px 11px;
   border-radius: var(--radius-control);
   border: 1px solid var(--hairline);
-  background: var(--bg-surface);
+  background: var(--glass-control);
   font-size: 12.5px;
 }
 
@@ -594,23 +669,15 @@ input[type="checkbox"][switch] {
   cursor: pointer;
 }
 
-/* Graceful Apple switch appearance for WebView2 / Chromium where native [switch] is unsupported */
-@supports not (selector(:checked)) {
-  input[type="checkbox"][switch] {
-    width: 18px;
-    height: 18px;
-  }
-}
-
 .apple-switch {
   appearance: none;
   -webkit-appearance: none;
   position: relative;
-  width: 38px;
-  height: 22px;
+  width: 40px;
+  height: 23px;
   border-radius: 9999px;
-  background: var(--hairline);
-  border: none;
+  background: var(--glass-recessed);
+  border: 1px solid var(--hairline);
   cursor: pointer;
   flex-shrink: 0;
   transition: background-color 160ms ease;
@@ -621,20 +688,21 @@ input[type="checkbox"][switch] {
   position: absolute;
   top: 2px;
   left: 2px;
-  width: 18px;
-  height: 18px;
+  width: 17px;
+  height: 17px;
   border-radius: 50%;
   background: #ffffff;
-  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.25);
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.28);
   transition: transform 160ms ease;
 }
 
 .apple-switch:checked {
   background: var(--status-synced);
+  border-color: transparent;
 }
 
 .apple-switch:checked::after {
-  transform: translateX(16px);
+  transform: translateX(17px);
 }
 
 .apple-switch:focus-visible {
@@ -642,17 +710,19 @@ input[type="checkbox"][switch] {
   outline-offset: 3px;
 }
 
-/* Native <dialog> Modals (modern-web-guidance: dialog) */
+/* Liquid Glass Native <dialog> Modals (modern-web-guidance: dialog) */
 dialog {
   padding: 0;
-  border: 1px solid var(--hairline);
-  border-radius: 14px;
-  background: var(--bg-surface);
+  border: 1px solid var(--glass-border);
+  border-radius: 18px;
+  background: var(--glass-dialog);
+  backdrop-filter: var(--blur-glass);
+  -webkit-backdrop-filter: var(--blur-glass);
   color: var(--ink-primary);
-  max-width: 640px;
+  max-width: 660px;
   width: calc(100vw - 40px);
   max-height: calc(100vh - 60px);
-  box-shadow: 0 24px 60px rgba(0, 0, 0, 0.26);
+  box-shadow: 0 28px 70px rgba(0, 0, 0, 0.28), inset 0 1px 0 var(--specular-top);
 }
 
 dialog[open] {
@@ -665,8 +735,8 @@ dialog:modal {
 }
 
 dialog::backdrop {
-  background: rgba(0, 0, 0, 0.36);
-  backdrop-filter: blur(8px);
+  background: rgba(8, 12, 22, 0.34);
+  backdrop-filter: blur(10px);
   overflow: hidden;
   overscroll-behavior: contain;
 }
@@ -691,7 +761,7 @@ dialog::backdrop {
   overflow-y: auto;
   display: flex;
   flex-direction: column;
-  gap: 14px;
+  gap: 12px;
 }
 
 .dialog-foot {
@@ -701,24 +771,24 @@ dialog::backdrop {
   gap: 8px;
   padding: 12px 20px;
   border-top: 1px solid var(--hairline-subtle);
-  background: var(--bg-surface-subtle);
 }
 
-/* Toast Banner */
+/* Liquid Glass Toast Banner */
 .toast-banner {
   position: fixed;
   right: 20px;
   bottom: 18px;
   z-index: 40;
-  max-width: 460px;
+  max-width: 480px;
   padding: 11px 14px;
-  border-radius: 10px;
-  background: var(--bg-floating);
-  backdrop-filter: var(--blur-floating);
-  border: 1px solid var(--hairline);
-  box-shadow: 0 10px 28px rgba(0, 0, 0, 0.16);
+  border-radius: 14px;
+  background: var(--glass-dialog);
+  backdrop-filter: var(--blur-glass);
+  -webkit-backdrop-filter: var(--blur-glass);
+  border: 1px solid var(--glass-border);
+  box-shadow: var(--shadow-glass), inset 0 1px 0 var(--specular-top);
   display: flex;
-  align-items: flex-start;
+  align-items: center;
   justify-content: space-between;
   gap: 12px;
   font-size: 12.5px;
@@ -736,7 +806,7 @@ dialog::backdrop {
   gap: 6px;
   padding: 4px 10px;
   border-radius: var(--radius-pill);
-  background: var(--bg-recessed);
+  background: var(--glass-recessed);
   font-family: var(--font-mono);
   font-size: 12px;
 }
@@ -769,10 +839,11 @@ dialog::backdrop {
 }
 
 .metric-box {
-  padding: 12px 14px;
+  padding: 13px 15px;
   border-radius: var(--radius-card);
-  background: var(--bg-surface);
-  border: 1px solid var(--hairline-subtle);
+  background: var(--glass-card);
+  border: 1px solid var(--glass-border);
+  box-shadow: var(--shadow-card), inset 0 1px 0 var(--specular-top);
 }
 
 .metric-label {
@@ -804,6 +875,14 @@ dialog::backdrop {
   }
   .inspector-pane {
     border-left: none;
-    border-top: 2px solid var(--hairline);
+    border-top: 1px solid var(--hairline);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    transition-duration: 0.01ms !important;
   }
 }

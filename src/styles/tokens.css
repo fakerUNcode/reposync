@@ -1,6 +1,5 @@
-/* RepoSync Design Tokens — Strictly derived from DESIGN.md (VoltAgent/awesome-design-md Apple System)
- * Material Policy: Matte tactile surfaces + hairline borders + localized Gaussian blur on floating bars.
- * Liquid Glass is strictly prohibited.
+/* RepoSync Design Tokens — Apple Liquid Glass Edition (Performance-First)
+ * Strictly synced with DESIGN.md & VoltAgent/awesome-design-md (Apple).
  */
 
 :root {
@@ -13,58 +12,78 @@
     color-scheme: light;
   }
 
-  /* Surfaces */
-  --bg-canvas: light-dark(#f5f5f7, #000000);
-  --bg-sidebar: light-dark(#efeff4, #111113);
-  --bg-surface: light-dark(#ffffff, #1d1d1f);
-  --bg-surface-subtle: light-dark(#fafafc, #272729);
-  --bg-recessed: light-dark(#e8e8ed, #141416);
-  --bg-floating: light-dark(rgba(255, 255, 255, 0.84), rgba(29, 29, 31, 0.84));
-  --bg-hover: light-dark(rgba(0, 0, 0, 0.04), rgba(255, 255, 255, 0.06));
+  /* Ambient Canvas Base & Static Mesh Gradients */
+  --bg-canvas: light-dark(#eef2f8, #070a11);
+  --mesh-glow-1: light-dark(rgba(56, 148, 255, 0.20), rgba(41, 151, 255, 0.18));
+  --mesh-glow-2: light-dark(rgba(52, 211, 153, 0.14), rgba(48, 209, 88, 0.10));
+  --mesh-glow-3: light-dark(rgba(167, 139, 250, 0.14), rgba(114, 92, 255, 0.14));
+
+  /* Liquid Glass Translucent Planes */
+  --glass-sidebar: light-dark(rgba(255, 255, 255, 0.56), rgba(22, 25, 34, 0.62));
+  --glass-topbar: light-dark(rgba(255, 255, 255, 0.62), rgba(22, 25, 34, 0.68));
+  --glass-inspector: light-dark(rgba(255, 255, 255, 0.52), rgba(20, 22, 30, 0.60));
+  --glass-hero: light-dark(rgba(255, 255, 255, 0.68), rgba(30, 34, 46, 0.64));
+  --glass-card: light-dark(rgba(255, 255, 255, 0.72), rgba(34, 37, 48, 0.62));
+  --glass-card-hover: light-dark(rgba(255, 255, 255, 0.86), rgba(44, 48, 62, 0.74));
+  --glass-dialog: light-dark(rgba(252, 253, 255, 0.84), rgba(26, 29, 38, 0.84));
+  --glass-recessed: light-dark(rgba(118, 124, 140, 0.11), rgba(0, 0, 0, 0.34));
+  --glass-control: light-dark(rgba(255, 255, 255, 0.74), rgba(255, 255, 255, 0.08));
+  --glass-control-hover: light-dark(rgba(255, 255, 255, 0.94), rgba(255, 255, 255, 0.14));
+
+  /* Specular Rim & Borders */
+  --specular-top: light-dark(rgba(255, 255, 255, 0.92), rgba(255, 255, 255, 0.22));
+  --glass-border: light-dark(rgba(255, 255, 255, 0.78), rgba(255, 255, 255, 0.13));
+  --hairline: light-dark(rgba(15, 23, 42, 0.10), rgba(255, 255, 255, 0.12));
+  --hairline-subtle: light-dark(rgba(15, 23, 42, 0.06), rgba(255, 255, 255, 0.07));
 
   /* Typography Ink */
   --ink-primary: light-dark(#1d1d1f, #f5f5f7);
-  --ink-secondary: light-dark(#6e6e73, #a1a1a6);
-  --ink-tertiary: light-dark(#86868b, #86868b);
+  --ink-secondary: light-dark(#51515a, #b2b2bc);
+  --ink-tertiary: light-dark(#7c7c86, #868692);
 
-  /* Apple Interactive Blue */
+  /* Apple Liquid Blue Accent */
   --accent: light-dark(#0071e3, #2997ff);
-  --accent-hover: light-dark(#0066cc, #47a8ff);
-  --accent-tint: light-dark(rgba(0, 113, 227, 0.10), rgba(41, 151, 255, 0.16));
+  --accent-hover: light-dark(#005ec4, #4caaff);
+  --accent-tint: light-dark(rgba(0, 113, 227, 0.13), rgba(41, 151, 255, 0.20));
   --accent-ink: #ffffff;
-
-  /* Hairlines */
-  --hairline: light-dark(#d2d2d7, #38383a);
-  --hairline-subtle: light-dark(#e5e5ea, #2c2c2e);
+  --liquid-cta-bg: light-dark(
+    linear-gradient(180deg, rgba(24, 138, 255, 0.95) 0%, rgba(0, 108, 224, 0.96) 100%),
+    linear-gradient(180deg, rgba(56, 162, 255, 0.95) 0%, rgba(16, 122, 238, 0.96) 100%)
+  );
 
   /* Semantic Git Health */
-  --status-synced: light-dark(#248a3d, #30d158);
-  --status-synced-bg: light-dark(rgba(36, 138, 61, 0.10), rgba(48, 209, 88, 0.16));
-  --status-ff: light-dark(#0071e3, #2997ff);
-  --status-ff-bg: light-dark(rgba(0, 113, 227, 0.10), rgba(41, 151, 255, 0.16));
+  --status-synced: light-dark(#198038, #30d158);
+  --status-synced-bg: light-dark(rgba(25, 128, 56, 0.12), rgba(48, 209, 88, 0.18));
+  --status-ff: light-dark(#0066cc, #40a6ff);
+  --status-ff-bg: light-dark(rgba(0, 113, 227, 0.12), rgba(41, 151, 255, 0.20));
   --status-warn: light-dark(#b25000, #ff9f0a);
-  --status-warn-bg: light-dark(rgba(178, 80, 0, 0.10), rgba(255, 159, 10, 0.16));
+  --status-warn-bg: light-dark(rgba(178, 80, 0, 0.12), rgba(255, 159, 10, 0.18));
   --status-danger: light-dark(#d70015, #ff453a);
-  --status-danger-bg: light-dark(rgba(215, 0, 21, 0.10), rgba(255, 69, 58, 0.16));
-  --status-neutral: light-dark(#6e6e73, #a1a1a6);
-  --status-neutral-bg: light-dark(rgba(110, 110, 115, 0.10), rgba(161, 161, 166, 0.16));
+  --status-danger-bg: light-dark(rgba(215, 0, 21, 0.12), rgba(255, 69, 58, 0.18));
+  --status-neutral: light-dark(#5f6368, #a1a1a6);
+  --status-neutral-bg: light-dark(rgba(95, 99, 104, 0.11), rgba(161, 161, 166, 0.16));
 
   /* Typography Stacks */
   --font-display: "SF Pro Display", "PingFang SC", "Segoe UI Variable Display", "Microsoft YaHei UI", system-ui, -apple-system, sans-serif;
   --font-body: "SF Pro Text", "PingFang SC", "Segoe UI Variable Text", "Microsoft YaHei UI", system-ui, -apple-system, sans-serif;
   --font-mono: "SF Mono", "JetBrains Mono", "Cascadia Code", ui-monospace, Consolas, monospace;
 
-  /* Radii & Elevation */
-  --radius-card: 12px;
-  --radius-control: 8px;
+  /* Radii & Bounded Blur Elevation */
+  --radius-hero: 18px;
+  --radius-card: 15px;
+  --radius-control: 10px;
   --radius-pill: 9999px;
+  --blur-glass: blur(22px) saturate(185%);
+  --shadow-glass: light-dark(
+    0 10px 28px -12px rgba(15, 23, 42, 0.12),
+    0 14px 36px -12px rgba(0, 0, 0, 0.56)
+  );
   --shadow-card: light-dark(
-    0 1px 2px rgba(0, 0, 0, 0.04),
-    0 1px 3px rgba(0, 0, 0, 0.36)
+    0 4px 14px -6px rgba(15, 23, 42, 0.08),
+    0 6px 18px -6px rgba(0, 0, 0, 0.44)
   );
   --shadow-recess: light-dark(
-    inset 0 1px 2px rgba(0, 0, 0, 0.08),
+    inset 0 1px 2px rgba(15, 23, 42, 0.08),
     inset 0 1px 2px rgba(0, 0, 0, 0.45)
   );
-  --blur-floating: blur(20px);
 }

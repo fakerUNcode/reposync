@@ -77,7 +77,7 @@ export const api = {
   gitInstallGuardrails: (repoPath: string) =>
     invoke<ActionResult>("git_install_guardrails", { repoPath }),
 
-  planSyncMode: (mode: "arrive" | "leave") => invoke<SyncPlanItem[]>("plan_sync_mode", { mode }),
+  planSyncMode: (mode: "smart" | "arrive" | "leave") => invoke<SyncPlanItem[]>("plan_sync_mode", { mode }),
   executeArriveBatch: () => invoke<ActionResult[]>("execute_arrive_batch"),
 
   scanGlobalSkills: (doFetch: boolean) =>

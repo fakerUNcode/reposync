@@ -108,6 +108,7 @@ export interface SyncPlanItem {
   repoPath: string;
   health: RepoHealth;
   plannedAction: string;
+  category: "pull" | "align" | "push" | "skill" | "skip" | string;
   safe: boolean;
   reason: string;
   suggestedCommitMessage?: string | null;
