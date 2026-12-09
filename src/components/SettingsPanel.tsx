@@ -1,4 +1,4 @@
-import React, { useState } from "react";
+import React, { useEffect, useState } from "react";
 import { open } from "@tauri-apps/plugin-dialog";
 import { FolderPlus, Trash2 } from "lucide-react";
 import { isTauriRuntime } from "../lib/api";
@@ -31,6 +31,13 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
   const [email, setEmail] = useState(config.noreplyEmail);
   const [maxSize, setMaxSize] = useState(config.maxFileSizeMb);
   const [depth, setDepth] = useState(config.maxScanDepth);
+
+  useEffect(() => {
+    setUsername(config.githubUsername);
+    setEmail(config.noreplyEmail);
+    setMaxSize(config.maxFileSizeMb);
+    setDepth(config.maxScanDepth);
+  }, [config.githubUsername, config.noreplyEmail, config.maxFileSizeMb, config.maxScanDepth]);
 
   const pickDirectory = async () => {
     if (!isTauriRuntime()) return;

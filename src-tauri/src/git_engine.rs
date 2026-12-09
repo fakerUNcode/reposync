@@ -870,7 +870,9 @@ pub fn align_pre_commit(repo_path: &Path, sync_remote: bool) -> ActionResult {
     logs.push(format!("本地 pre-commit 已对齐到 {default_branch}"));
 
     if sync_remote {
-        let push = run_git(repo_path, &["push", "--force-with-lease", "origin", "pre-commit"]);
+        // 先尝试 fetch 刷新远端 pre-commit 引用，防止 --force-with-lease 偶发 stale info 失败
+        let _ = run_git(repo_path, &["fetch", "origin", "pre-commit"]);
+        let push = run_git(repo_path, &["push", "--force-with-lease", "-u", "origin", "pre-commit"]);
         if !push.ok {
             return ActionResult {
                 ok: false,
@@ -932,13 +934,18 @@ pub fn stage_and_commit(
 
     let backup_ref = create_backup_ref(repo_path, "commit");
 
-    // 切到 pre-commit（若当前在 main 则安全切换；若本地没有 pre-commit 则从 HEAD 创建）
+    let default_branch = detect_default_branch(repo_path);
+
+    // 切到 pre-commit：
+    // 若当前在主分支且旧 pre-commit 无未合并真实改动，直接使用 `checkout -B pre-commit` 无损移动指针，
+    // 彻底避免工作区修改文件与陈旧 pre-commit 历史产生 checkout 冲突！
     if snap.current_branch != "pre-commit" {
         let has_pc = run_git(repo_path, &["rev-parse", "--verify", "refs/heads/pre-commit"]).ok;
-        let co = if has_pc {
-            run_git(repo_path, &["checkout", "pre-commit"])
+        let pc_safely_merged = is_pre_commit_safely_merged(repo_path, &default_branch);
+        let co = if !has_pc || (snap.current_branch == default_branch && pc_safely_merged) {
+            run_git(repo_path, &["checkout", "-B", "pre-commit"])
         } else {
-            run_git(repo_path, &["checkout", "-b", "pre-commit"])
+            run_git(repo_path, &["checkout", "pre-commit"])
         };
         if !co.ok {
             return ActionResult {
@@ -951,7 +958,7 @@ pub fn stage_and_commit(
                 backup_ref,
             };
         }
-        logs.push("已切换至 pre-commit 分支".to_string());
+        logs.push("已无损切换至 pre-commit 分支".to_string());
     }
 
     let add_out = match selected_files {
@@ -1012,7 +1019,8 @@ pub fn push_pre_commit(repo_path: &Path, cfg: &AppConfig) -> ActionResult {
             backup_ref: None,
         };
     }
-    let out = run_git(repo_path, &["push", "-u", "origin", "pre-commit"]);
+    let _ = run_git(repo_path, &["fetch", "origin", "pre-commit"]);
+    let out = run_git(repo_path, &["push", "--force-with-lease", "-u", "origin", "pre-commit"]);
     let mut logs = Vec::new();
     if !out.stdout.is_empty() {
         logs.push(out.stdout.clone());
@@ -1035,15 +1043,16 @@ pub fn push_pre_commit(repo_path: &Path, cfg: &AppConfig) -> ActionResult {
     }
 }
 
-/// 动作：创建 GitHub PR (pre-commit -> main)
+/// 动作：创建 GitHub PR (pre-commit -> default_branch)
 pub fn create_pr(repo_path: &Path, title: &str, body: &str) -> ActionResult {
+    let default_branch = detect_default_branch(repo_path);
     let out = run_gh(
         repo_path,
         &[
             "pr",
             "create",
             "--base",
-            "main",
+            &default_branch,
             "--head",
             "pre-commit",
             "--title",
@@ -1072,19 +1081,31 @@ pub fn create_pr(repo_path: &Path, title: &str, body: &str) -> ActionResult {
     }
 }
 
-/// 动作：执行 PR Squash & Merge 并切回 main 快进对齐
+/// 动作：执行 PR Squash & Merge 并切回主分支快进对齐（含 mergeability 自动重试）
 pub fn merge_pr_squash(repo_path: &Path, subject: &str) -> ActionResult {
     let mut logs = Vec::new();
     let backup_ref = create_backup_ref(repo_path, "merge-pr");
+    let default_branch = detect_default_branch(repo_path);
+    let remote_default = format!("origin/{default_branch}");
 
-    let merge_out = if subject.trim().is_empty() {
-        run_gh(repo_path, &["pr", "merge", "pre-commit", "--squash"])
-    } else {
-        run_gh(
-            repo_path,
-            &["pr", "merge", "pre-commit", "--squash", "--subject", subject.trim()],
-        )
+    let run_merge = || {
+        if subject.trim().is_empty() {
+            run_gh(repo_path, &["pr", "merge", "pre-commit", "--squash"])
+        } else {
+            run_gh(
+                repo_path,
+                &["pr", "merge", "pre-commit", "--squash", "--subject", subject.trim()],
+            )
+        }
     };
+
+    let mut merge_out = run_merge();
+    if !merge_out.ok && merge_out.stderr.to_lowercase().contains("not mergeable") {
+        // GitHub 刚创建 PR 时偶发仍在异步计算 mergeability，稍等 3 秒自动重试一次
+        std::thread::sleep(std::time::Duration::from_secs(3));
+        merge_out = run_merge();
+    }
+
     if !merge_out.stdout.is_empty() {
         logs.push(merge_out.stdout.clone());
     }
@@ -1103,21 +1124,29 @@ pub fn merge_pr_squash(repo_path: &Path, subject: &str) -> ActionResult {
         };
     }
 
-    let _ = run_git(repo_path, &["fetch", "origin", "main"]);
-    let _ = run_git(repo_path, &["branch", "-f", "main", "origin/main"]);
-    let co_main = run_git(repo_path, &["checkout", "main"]);
-    if !co_main.ok {
-        logs.push(format!("切回 main 提示: {}", co_main.stderr));
+    let fetch_res = run_git(repo_path, &["fetch", "origin", &default_branch]);
+    if !fetch_res.ok {
+        logs.push(format!("fetch {default_branch} 提示: {}", fetch_res.stderr));
     }
-    let _ = run_git(repo_path, &["branch", "-f", "pre-commit", "main"]);
-    let _ = run_git(repo_path, &["push", "--force-with-lease", "origin", "pre-commit"]);
-    logs.push("已切回 main 并同步对齐本地与远程 pre-commit".to_string());
+    let _ = run_git(repo_path, &["branch", "-f", &default_branch, &remote_default]);
+    let co_main = run_git(repo_path, &["checkout", &default_branch]);
+    if !co_main.ok {
+        logs.push(format!("切回 {default_branch} 提示: {}", co_main.stderr));
+    }
+    let _ = run_git(repo_path, &["branch", "-f", "pre-commit", &default_branch]);
+    let _ = run_git(repo_path, &["fetch", "origin", "pre-commit"]);
+    let align_push = run_git(repo_path, &["push", "--force-with-lease", "origin", "pre-commit"]);
+    if align_push.ok {
+        logs.push(format!("已切回 {default_branch} 并同步对齐本地与远程 pre-commit"));
+    } else {
+        logs.push(format!("主分支已合并，但对齐远程 pre-commit 提示: {}", align_push.stderr));
+    }
 
     ActionResult {
         ok: true,
         repo_path: repo_path.to_string_lossy().to_string(),
         action: "merge_pr".to_string(),
-        message: "PR 已完成 Squash & Merge，main 与 pre-commit 均已对齐".to_string(),
+        message: format!("PR 已完成 Squash & Merge，{default_branch} 与 pre-commit 均已对齐"),
         logs,
         pr_url: None,
         backup_ref,
@@ -1179,11 +1208,15 @@ pub fn governed_push_and_merge(
         logs.push(format!("已创建本地回滚锚点: {b}"));
     }
 
-    // 记录操作前 pre-commit 与 main 是否树一致（方便判断旧 Squash 基线）
+    let default_branch = detect_default_branch(repo_path);
+    let remote_default = format!("origin/{default_branch}");
+
+    // 记录操作前 pre-commit 与主分支是否树一致（方便判断旧 Squash 基线）
     let old_pc_matches_main = snap.pre_commit_tree_matches_main;
     let old_pc_sha = run_git(repo_path, &["rev-parse", "pre-commit"]).stdout;
 
-    // Step 1: 如果有本地改动，先提交到 pre-commit
+    // Step 1: 如果有本地改动，先提交到 pre-commit；
+    // 若无未提交改动但本地主分支领先 origin/<default>（误在 main 本地提交），自动将其无损迁移到 pre-commit 走 PR！
     let effective_msg = if commit_message.trim().is_empty() {
         format!("chore(sync): sync workspace changes ({})", Local::now().format("%Y-%m-%d %H:%M"))
     } else {
@@ -1206,22 +1239,28 @@ pub fn governed_push_and_merge(
         }
 
         // 若原 pre-commit 停在旧 Squash Merge 哈希（与 main 树相同但哈希不同），用 commit-tree 无锁重建在 main 之上，彻底避免二进制文件锁与 PR 伪冲突！
-        let main_sha = run_git(repo_path, &["rev-parse", "main"]).stdout;
+        let main_sha = run_git(repo_path, &["rev-parse", &default_branch]).stdout;
         if old_pc_matches_main && !old_pc_sha.is_empty() && old_pc_sha.trim() != main_sha.trim() {
             let ct = run_git(
                 repo_path,
-                &["commit-tree", "HEAD^{tree}", "-p", "main", "-m", &effective_msg],
+                &["commit-tree", "HEAD^{tree}", "-p", &default_branch, "-m", &effective_msg],
             );
             if ct.ok && !ct.stdout.trim().is_empty() {
                 let reset_soft = run_git(repo_path, &["reset", "--soft", ct.stdout.trim()]);
                 if reset_soft.ok {
-                    logs.push("检测到历史 Squash 基线差异，已使用无锁 commit-tree 重建提交至最新 main 之上".to_string());
+                    logs.push(format!("检测到历史 Squash 基线差异，已使用无锁 commit-tree 重建提交至最新 {default_branch} 之上"));
                 }
             }
         }
+    } else if snap.main_ahead > 0 {
+        let _ = run_git(repo_path, &["branch", "-f", "pre-commit", &default_branch]);
+        let _ = run_git(repo_path, &["checkout", "pre-commit"]);
+        let _ = run_git(repo_path, &["branch", "-f", &default_branch, &remote_default]);
+        logs.push(format!("已将本地 {default_branch} 领先提交无损迁移至 pre-commit，准备通过 PR 合并"));
     }
 
-    // Step 2: 推送 pre-commit
+    // Step 2: 推送 pre-commit（先刷新 origin/pre-commit lease）
+    let _ = run_git(repo_path, &["fetch", "origin", "pre-commit"]);
     let push_out = run_git(
         repo_path,
         &["push", "--force-with-lease", "-u", "origin", "pre-commit"],
@@ -1527,18 +1566,20 @@ pub fn build_arrive_plan(snapshots: &[RepoSnapshot]) -> Vec<SyncPlanItem> {
                 repo_name: s.name.clone(),
                 repo_path: s.path.clone(),
                 health: s.health.clone(),
-                planned_action: format!("pull --ff-only (拉取 {} 个新提交)", s.main_behind),
+                planned_action: format!("快进拉取 (拉取 {} 个新提交)", s.main_behind),
+                category: "pull".to_string(),
                 safe: true,
-                reason: "工作区干净且可无损快进".to_string(),
+                reason: s.health_summary.clone(),
                 suggested_commit_message: None,
             }),
             RepoHealth::SquashDiverged => Some(SyncPlanItem {
                 repo_name: s.name.clone(),
                 repo_path: s.path.clone(),
                 health: s.health.clone(),
-                planned_action: "align pre-commit -> main".to_string(),
+                planned_action: "双端对齐 pre-commit → main".to_string(),
+                category: "align".to_string(),
                 safe: true,
-                reason: "pre-commit 与 main 文件树完全一致，可安全消除 Squash 伪分叉".to_string(),
+                reason: "pre-commit 与主分支文件树一致，可无损消除 Squash 伪分叉".to_string(),
                 suggested_commit_message: None,
             }),
             RepoHealth::BothChanged => Some(SyncPlanItem {
@@ -1546,6 +1587,7 @@ pub fn build_arrive_plan(snapshots: &[RepoSnapshot]) -> Vec<SyncPlanItem> {
                 repo_path: s.path.clone(),
                 health: s.health.clone(),
                 planned_action: "跳过（需人工决策）".to_string(),
+                category: "skip".to_string(),
                 safe: false,
                 reason: s.health_summary.clone(),
                 suggested_commit_message: None,
@@ -1571,6 +1613,7 @@ pub fn build_leave_plan(snapshots: &[RepoSnapshot]) -> Vec<SyncPlanItem> {
                     repo_path: s.path.clone(),
                     health: s.health.clone(),
                     planned_action: "pre-commit → PR Squash & Merge → 双分支对齐".to_string(),
+                    category: "push".to_string(),
                     safe: true,
                     reason: format!("待提交文件 {} 个，安全门禁通过", s.dirty_files.len()),
                     suggested_commit_message: Some(msg),
@@ -1581,6 +1624,7 @@ pub fn build_leave_plan(snapshots: &[RepoSnapshot]) -> Vec<SyncPlanItem> {
                 repo_path: s.path.clone(),
                 health: s.health.clone(),
                 planned_action: "已拦截（需先人工处理）".to_string(),
+                category: "skip".to_string(),
                 safe: false,
                 reason: s.health_summary.clone(),
                 suggested_commit_message: None,
@@ -1588,6 +1632,64 @@ pub fn build_leave_plan(snapshots: &[RepoSnapshot]) -> Vec<SyncPlanItem> {
             _ => None,
         })
         .collect()
+}
+
+/// 傻瓜式一键智能同步计划（自动汇总全部可拉取、可对齐、可推送与需跳过的仓库）
+pub fn build_smart_plan(snapshots: &[RepoSnapshot]) -> Vec<SyncPlanItem> {
+    let mut items = Vec::new();
+    for s in snapshots {
+        match s.health {
+            RepoHealth::FastForwardable => items.push(SyncPlanItem {
+                repo_name: s.name.clone(),
+                repo_path: s.path.clone(),
+                health: s.health.clone(),
+                planned_action: format!("安全快进拉取 (+{} 提交)", s.main_behind),
+                category: "pull".to_string(),
+                safe: true,
+                reason: s.health_summary.clone(),
+                suggested_commit_message: None,
+            }),
+            RepoHealth::SquashDiverged => items.push(SyncPlanItem {
+                repo_name: s.name.clone(),
+                repo_path: s.path.clone(),
+                health: s.health.clone(),
+                planned_action: "双端消除 Squash 伪分叉".to_string(),
+                category: "align".to_string(),
+                safe: true,
+                reason: "文件树完全一致，将对齐本地与远程 pre-commit".to_string(),
+                suggested_commit_message: None,
+            }),
+            RepoHealth::LocalDirty | RepoHealth::LocalAhead => {
+                let msg = format!(
+                    "chore(sync): update {} ({} files)",
+                    s.name,
+                    s.dirty_files.len().max(1)
+                );
+                items.push(SyncPlanItem {
+                    repo_name: s.name.clone(),
+                    repo_path: s.path.clone(),
+                    health: s.health.clone(),
+                    planned_action: "规范推送并 Squash 合并 PR".to_string(),
+                    category: "push".to_string(),
+                    safe: true,
+                    reason: format!("变更 {} 文件，已通过安全门禁", s.dirty_files.len()),
+                    suggested_commit_message: Some(msg),
+                });
+            }
+            RepoHealth::BothChanged | RepoHealth::GuardrailBlocked => items.push(SyncPlanItem {
+                repo_name: s.name.clone(),
+                repo_path: s.path.clone(),
+                health: s.health.clone(),
+                planned_action: "自动跳过保护".to_string(),
+                category: "skip".to_string(),
+                safe: false,
+                reason: s.health_summary.clone(),
+                suggested_commit_message: None,
+            }),
+            _ => {}
+        }
+    }
+    items
 }
 
 /// 在系统文件管理器中打开仓库目录
@@ -1750,6 +1852,14 @@ mod tests {
         // 再次调用 pull_ff_only 必须幂等成功（绝不误报“无法 fast-forward”）
         let res2 = pull_ff_only(&local);
         assert!(res2.ok, "expected idempotent pull_ff_only to succeed: {}", res2.message);
+
+        // 若 pre-commit 与 origin/pre-commit 分叉且树一致，执行 align_pre_commit(sync_remote=true) 必须双端归零
+        assert!(run_git(&local, &["checkout", "main"]).ok);
+        assert!(run_git(&local, &["branch", "-f", "pre-commit", "main"]).ok);
+        let align_res = align_pre_commit(&local, true);
+        assert!(align_res.ok, "align_pre_commit(true) failed: {}", align_res.message);
+        let (_ahead, behind) = rev_list_counts(&local, "pre-commit", "origin/pre-commit").unwrap();
+        assert_eq!(behind, 0, "origin/pre-commit must be aligned to main");
 
         // 若 pre-commit 存在真实未合并新提交，align_pre_commit 必须拦截保护数据
         assert!(run_git(&local, &["checkout", "pre-commit"]).ok);

@@ -2,25 +2,15 @@ import React from "react";
 import {
   Clock,
   FolderGit2,
-  GitPullRequest,
   RefreshCw,
   Settings,
-  ShieldAlert,
   Sparkles,
-  ArrowDownToLine,
-  ArrowUpFromLine,
+  Wand2,
 } from "lucide-react";
 import type { RepoSnapshot, SkillSnapshot } from "../types/repo";
 import { SwitchControl } from "./SwitchControl";
 
-export type ActiveView =
-  | "all"
-  | "need_pull"
-  | "need_push"
-  | "attention"
-  | "skills"
-  | "auto_check"
-  | "settings";
+export type ActiveView = "workbench" | "skills" | "auto_check" | "settings";
 
 interface SidebarProps {
   activeView: ActiveView;
@@ -31,8 +21,7 @@ interface SidebarProps {
   autostartBusy: boolean;
   onToggleAutostart: (next: boolean) => void;
   autoCheckEnabled: boolean;
-  onOpenArriveDryRun: () => void;
-  onOpenLeaveDryRun: () => void;
+  onOpenSmartSync: () => void;
   busyGlobal: boolean;
 }
 
@@ -45,21 +34,11 @@ export const Sidebar: React.FC<SidebarProps> = ({
   autostartBusy,
   onToggleAutostart,
   autoCheckEnabled,
-  onOpenArriveDryRun,
-  onOpenLeaveDryRun,
+  onOpenSmartSync,
   busyGlobal,
 }) => {
-  const pullCount = repos.filter(
-    (r) => r.health === "fast_forwardable" || r.health === "squash_diverged"
-  ).length;
-  const pushCount = repos.filter(
-    (r) => r.health === "local_dirty" || r.health === "local_ahead"
-  ).length;
-  const attentionCount = repos.filter(
-    (r) =>
-      r.health === "both_changed" ||
-      r.health === "guardrail_blocked" ||
-      r.health === "upstream_only"
+  const actionableRepos = repos.filter(
+    (r) => r.health !== "synced" && r.health !== "local_only" && r.health !== "upstream_only"
   ).length;
   const skillUpdateCount = skills.filter((s) => s.status === "update_available").length;
 
@@ -71,95 +50,39 @@ export const Sidebar: React.FC<SidebarProps> = ({
         </div>
         <div>
           <div className="brand-title">RepoSync</div>
-          <div className="brand-sub">双机 Git 同步中枢</div>
+          <div className="brand-sub">双机同步中枢 v0.3</div>
         </div>
       </div>
 
-      <nav className="nav-section" aria-label="仓库视图">
-        <div className="nav-label">工作区仓库</div>
+      {/* 傻瓜式一键主入口 */}
+      <button
+        type="button"
+        className="btn btn-primary btn-hero"
+        style={{ width: "100%" }}
+        disabled={busyGlobal}
+        onClick={onOpenSmartSync}
+      >
+        <Wand2 size={15} />
+        <span>一键智能同步全部</span>
+      </button>
+
+      <nav className="nav-section" aria-label="功能分区">
+        <div className="nav-label">导航</div>
         <button
           type="button"
           className="nav-item"
-          data-active={activeView === "all"}
-          onClick={() => onSelectView("all")}
+          data-active={activeView === "workbench"}
+          onClick={() => onSelectView("workbench")}
         >
           <span className="nav-item-left">
             <FolderGit2 size={15} />
-            <span>全部仓库</span>
+            <span>工作台总览</span>
           </span>
-          <span className="nav-count">{repos.length}</span>
-        </button>
-
-        <button
-          type="button"
-          className="nav-item"
-          data-active={activeView === "need_pull"}
-          onClick={() => onSelectView("need_pull")}
-        >
-          <span className="nav-item-left">
-            <ArrowDownToLine size={15} />
-            <span>待拉取与对齐</span>
-          </span>
-          <span className="nav-count" data-tone={pullCount > 0 ? "ff" : undefined}>
-            {pullCount}
+          <span className="nav-count" data-tone={actionableRepos > 0 ? "ff" : undefined}>
+            {actionableRepos > 0 ? `${actionableRepos} 待办` : repos.length}
           </span>
         </button>
 
-        <button
-          type="button"
-          className="nav-item"
-          data-active={activeView === "need_push"}
-          onClick={() => onSelectView("need_push")}
-        >
-          <span className="nav-item-left">
-            <GitPullRequest size={15} />
-            <span>待规范推送合并</span>
-          </span>
-          <span className="nav-count" data-tone={pushCount > 0 ? "warn" : undefined}>
-            {pushCount}
-          </span>
-        </button>
-
-        <button
-          type="button"
-          className="nav-item"
-          data-active={activeView === "attention"}
-          onClick={() => onSelectView("attention")}
-        >
-          <span className="nav-item-left">
-            <ShieldAlert size={15} />
-            <span>冲突与门禁关注</span>
-          </span>
-          <span className="nav-count" data-tone={attentionCount > 0 ? "danger" : undefined}>
-            {attentionCount}
-          </span>
-        </button>
-      </nav>
-
-      <div className="nav-section">
-        <div className="nav-label">双机切换闭环</div>
-        <button
-          type="button"
-          className="btn btn-primary"
-          disabled={busyGlobal}
-          onClick={onOpenArriveDryRun}
-        >
-          <ArrowDownToLine size={14} />
-          <span>切机到达 一键快进</span>
-        </button>
-        <button
-          type="button"
-          className="btn"
-          disabled={busyGlobal}
-          onClick={onOpenLeaveDryRun}
-        >
-          <ArrowUpFromLine size={14} />
-          <span>切机离开 一键上云</span>
-        </button>
-      </div>
-
-      <nav className="nav-section" aria-label="自动化与设置">
-        <div className="nav-label">技能、自动化与设置</div>
         <button
           type="button"
           className="nav-item"
@@ -171,7 +94,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
             <span>全局 Skill 更新</span>
           </span>
           <span className="nav-count" data-tone={skillUpdateCount > 0 ? "ff" : undefined}>
-            {skillUpdateCount > 0 ? skillUpdateCount : skills.length}
+            {skillUpdateCount > 0 ? `${skillUpdateCount} 可更` : skills.length}
           </span>
         </button>
 
@@ -186,7 +109,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
             <span>自动检查机制</span>
           </span>
           <span className="nav-count" data-tone={autoCheckEnabled ? "ff" : undefined}>
-            {autoCheckEnabled ? "开" : "关"}
+            {autoCheckEnabled ? "运行中" : "已关"}
           </span>
         </button>
 
@@ -198,7 +121,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
         >
           <span className="nav-item-left">
             <Settings size={15} />
-            <span>工作区与外观设置</span>
+            <span>工作区与外观</span>
           </span>
         </button>
       </nav>

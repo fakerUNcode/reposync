@@ -252,11 +252,35 @@ async fn plan_sync_mode(
 ) -> Result<Vec<SyncPlanItem>, String> {
     let cfg = state.config.lock().unwrap().clone();
     let snaps = git_engine::scan_workspace(&cfg, true).await;
-    Ok(if mode == "leave" {
+    let mut items = if mode == "leave" {
         git_engine::build_leave_plan(&snaps)
+    } else if mode == "smart" {
+        git_engine::build_smart_plan(&snaps)
     } else {
         git_engine::build_arrive_plan(&snaps)
-    })
+    };
+
+    // 傻瓜式一键智能同步模式同时纳入有上游更新的干净全局 Skill
+    if mode == "smart" {
+        let skills = skill_manager::scan_global_skills(&cfg, true).await;
+        for sk in skills {
+            if sk.status == crate::models::SkillStatus::UpdateAvailable {
+                if let Some(root) = sk.repo_root {
+                    items.push(SyncPlanItem {
+                        repo_name: format!("Skill: {}", sk.skill_names.join(" + ")),
+                        repo_path: root,
+                        health: RepoHealth::FastForwardable,
+                        planned_action: format!("安全快进 Skill (+{} 提交)", sk.behind),
+                        category: "skill".to_string(),
+                        safe: true,
+                        reason: sk.status_detail,
+                        suggested_commit_message: None,
+                    });
+                }
+            }
+        }
+    }
+    Ok(items)
 }
 
 #[tauri::command]
@@ -273,8 +297,10 @@ async fn execute_arrive_batch(state: State<'_, SharedState>) -> Result<Vec<Actio
                 }
             }
             RepoHealth::SquashDiverged => {
+                let sync_remote = s.guardrails.is_owned_remote;
                 if let Ok(r) =
-                    tokio::task::spawn_blocking(move || git_engine::align_pre_commit(&p, false)).await
+                    tokio::task::spawn_blocking(move || git_engine::align_pre_commit(&p, sync_remote))
+                        .await
                 {
                     results.push(r);
                 }
@@ -368,6 +394,7 @@ pub fn run() {
             // 构建原生系统托盘菜单（Windows 托盘 / macOS 菜单栏）
             let autostart_checked = handle.autolaunch().is_enabled().unwrap_or(false);
             let show_item = MenuItem::with_id(&handle, "show", "打开 RepoSync 主界面", true, None::<&str>)?;
+            let smart_sync = MenuItem::with_id(&handle, "smart_sync", "一键智能同步全部", true, None::<&str>)?;
             let check_now = MenuItem::with_id(&handle, "check_now", "一键检查全部仓库", true, None::<&str>)?;
             let check_skills = MenuItem::with_id(&handle, "check_skills", "检查全局 Skill 更新", true, None::<&str>)?;
             let arrive_sync = MenuItem::with_id(&handle, "arrive_sync", "切机到达 一键快进同步", true, None::<&str>)?;
@@ -387,6 +414,7 @@ pub fn run() {
                 &handle,
                 &[
                     &show_item,
+                    &smart_sync,
                     &check_now,
                     &check_skills,
                     &arrive_sync,
@@ -404,6 +432,10 @@ pub fn run() {
                 .show_menu_on_left_click(false)
                 .on_menu_event(move |app_h, event| match event.id.as_ref() {
                     "show" => show_main_window(app_h),
+                    "smart_sync" => {
+                        show_main_window(app_h);
+                        let _ = app_h.emit("reposync://tray-action", "smart_sync");
+                    }
                     "check_now" => {
                         show_main_window(app_h);
                         let _ = app_h.emit("reposync://tray-action", "scan_all");

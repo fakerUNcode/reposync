@@ -1,13 +1,16 @@
-import React from "react";
+import React, { useState } from "react";
 import {
   ArrowDownToLine,
+  ArrowUpFromLine,
+  CheckCircle2,
   GitBranch,
   GitMerge,
   RefreshCw,
   ShieldCheck,
   Sparkles,
+  Wand2,
 } from "lucide-react";
-import type { RepoHealth, RepoSnapshot } from "../types/repo";
+import type { RepoHealth, RepoSnapshot, SkillSnapshot } from "../types/repo";
 
 export function healthBadgeInfo(health: RepoHealth): { label: string; tone: string } {
   switch (health) {
@@ -32,13 +35,20 @@ export function healthBadgeInfo(health: RepoHealth): { label: string; tone: stri
   }
 }
 
+type QuickFilter = "all" | "actionable" | "synced";
+
 interface RepoListProps {
   repos: RepoSnapshot[];
+  skills: SkillSnapshot[];
   selectedPath: string | null;
   searchQuery: string;
   onSearchChange: (q: string) => void;
   onSelectRepo: (path: string) => void;
+  busyGlobal: boolean;
   busyRepoPath: string | null;
+  onOpenSmartSync: () => void;
+  onOpenArriveDryRun: () => void;
+  onOpenLeaveDryRun: () => void;
   onQuickFetch: (repo: RepoSnapshot) => void;
   onQuickPullFf: (repo: RepoSnapshot) => void;
   onQuickAlignPreCommit: (repo: RepoSnapshot) => void;
@@ -48,18 +58,44 @@ interface RepoListProps {
 
 export const RepoList: React.FC<RepoListProps> = ({
   repos,
+  skills,
   selectedPath,
   searchQuery,
   onSearchChange,
   onSelectRepo,
+  busyGlobal,
   busyRepoPath,
+  onOpenSmartSync,
+  onOpenArriveDryRun,
+  onOpenLeaveDryRun,
   onQuickFetch,
   onQuickPullFf,
   onQuickAlignPreCommit,
   onQuickGovernedPush,
   onQuickInstallGuardrails,
 }) => {
+  const [filter, setFilter] = useState<QuickFilter>("all");
+
+  const pullOrAlignCount = repos.filter(
+    (r) => r.health === "fast_forwardable" || r.health === "squash_diverged"
+  ).length;
+  const pushCount = repos.filter(
+    (r) => r.health === "local_dirty" || r.health === "local_ahead"
+  ).length;
+  const dangerCount = repos.filter(
+    (r) => r.health === "both_changed" || r.health === "guardrail_blocked"
+  ).length;
+  const skillUpdates = skills.filter((s) => s.status === "update_available").length;
+  const totalActionable = pullOrAlignCount + pushCount + dangerCount + skillUpdates;
+
   const filtered = repos.filter((r) => {
+    if (filter === "actionable") {
+      if (r.health === "synced" || r.health === "local_only" || r.health === "upstream_only") {
+        return false;
+      }
+    } else if (filter === "synced") {
+      if (r.health !== "synced") return false;
+    }
     const q = searchQuery.trim().toLowerCase();
     if (!q) return true;
     return (
@@ -70,24 +106,108 @@ export const RepoList: React.FC<RepoListProps> = ({
     );
   });
 
+  const heroTitle =
+    totalActionable === 0
+      ? "全部工作区与全局 Skill 已处于最新状态"
+      : `发现 ${totalActionable} 项待同步更新`;
+
+  const heroDesc =
+    totalActionable === 0
+      ? `共守护 ${repos.length} 个仓库与 ${skills.length} 组 Skill，现在可放心切换 Windows 与 macOS 设备。`
+      : `待拉取/对齐 ${pullOrAlignCount} 个 | 待规范上云 ${pushCount} 个 | Skill 更新 ${skillUpdates} 组${dangerCount > 0 ? ` | 需人工关注 ${dangerCount} 个` : ""}`;
+
   return (
     <section className="repo-list-pane" aria-label="仓库状态列表">
+      {/* 傻瓜式一键智能同步主控玻璃卡片 */}
+      <div className="hero-glass-deck">
+        <div className="hero-copy">
+          <h2 className="hero-headline" style={{ display: "flex", alignItems: "center", gap: 8 }}>
+            {totalActionable === 0 ? (
+              <CheckCircle2 size={18} style={{ color: "var(--status-synced)" }} />
+            ) : (
+              <Wand2 size={18} style={{ color: "var(--accent)" }} />
+            )}
+            <span>{heroTitle}</span>
+          </h2>
+          <div className="hero-desc">{heroDesc}</div>
+        </div>
+        <div className="hero-actions">
+          <button
+            type="button"
+            className="btn btn-primary btn-hero"
+            disabled={busyGlobal}
+            onClick={onOpenSmartSync}
+          >
+            <Wand2 size={15} />
+            <span>一键智能同步全部</span>
+          </button>
+          <button
+            type="button"
+            className="btn btn-sm"
+            disabled={busyGlobal}
+            onClick={onOpenArriveDryRun}
+          >
+            <ArrowDownToLine size={13} />
+            <span>仅快进拉取</span>
+          </button>
+          <button
+            type="button"
+            className="btn btn-sm"
+            disabled={busyGlobal}
+            onClick={onOpenLeaveDryRun}
+          >
+            <ArrowUpFromLine size={13} />
+            <span>仅规范上云</span>
+          </button>
+        </div>
+      </div>
+
+      {/* 简洁搜索与三态快筛 */}
       <div className="toolbar-row">
+        <div className="segmented" role="tablist" aria-label="仓库状态筛选">
+          <button
+            type="button"
+            role="tab"
+            aria-selected={filter === "all"}
+            data-active={filter === "all"}
+            onClick={() => setFilter("all")}
+          >
+            全部 ({repos.length})
+          </button>
+          <button
+            type="button"
+            role="tab"
+            aria-selected={filter === "actionable"}
+            data-active={filter === "actionable"}
+            onClick={() => setFilter("actionable")}
+          >
+            需处理 ({pullOrAlignCount + pushCount + dangerCount})
+          </button>
+          <button
+            type="button"
+            role="tab"
+            aria-selected={filter === "synced"}
+            data-active={filter === "synced"}
+            onClick={() => setFilter("synced")}
+          >
+            已同步 ({repos.filter((r) => r.health === "synced").length})
+          </button>
+        </div>
+
         <input
           type="search"
           className="search-input"
-          placeholder="搜索仓库名、路径、分支或状态..."
+          placeholder="搜索仓库名、分支或状态..."
           value={searchQuery}
           onChange={(e) => onSearchChange(e.target.value)}
           aria-label="搜索仓库"
         />
-        <span className="mono-pill">显示 {filtered.length} / {repos.length}</span>
       </div>
 
       {filtered.length === 0 ? (
         <div className="panel-card">
           <p style={{ margin: 0, color: "var(--ink-secondary)" }}>
-            当前筛选条件下没有匹配的 Git 仓库。可点击顶部“一键检查全部仓库”或在设置中添加工作区目录。
+            当前筛选条件下没有仓库。点击“全部”或顶部“刷新远程”即可重新体检。
           </p>
         </div>
       ) : (
@@ -99,6 +219,10 @@ export const RepoList: React.FC<RepoListProps> = ({
             repo.guardrails.passed &&
             repo.mainBehind === 0 &&
             (repo.dirtyFiles.length > 0 || repo.mainAhead > 0 || repo.preCommitAhead > 0);
+          const needsHooks =
+            !repo.guardrails.hasPreCommitHook ||
+            !repo.guardrails.hasPrePushHook ||
+            !repo.guardrails.emailValid;
 
           return (
             <article
@@ -121,10 +245,7 @@ export const RepoList: React.FC<RepoListProps> = ({
                     <span className="mono-pill">main +{repo.mainAhead}</span>
                   )}
                   {repo.dirtyFiles.length > 0 && (
-                    <span className="mono-pill">变更 {repo.dirtyFiles.length} 文件</span>
-                  )}
-                  {repo.stashCount > 0 && (
-                    <span className="mono-pill">Stash {repo.stashCount}</span>
+                    <span className="mono-pill">变更 {repo.dirtyFiles.length}</span>
                   )}
                 </div>
                 <span className="status-badge" data-tone={badge.tone}>
@@ -134,7 +255,6 @@ export const RepoList: React.FC<RepoListProps> = ({
 
               <div className="repo-meta">
                 <span>{repo.healthSummary}</span>
-                <span>最近检查 {repo.lastCheckedAt.slice(11)}</span>
               </div>
 
               <div className="repo-commit-line" title={repo.latestSubject}>
@@ -145,67 +265,71 @@ export const RepoList: React.FC<RepoListProps> = ({
                 <span>{repo.latestSubject || "尚无提交记录"}</span>
               </div>
 
+              {/* 每张卡片仅保留当下最明确的智能推荐主动作 + 轻量刷新，拒绝按钮杂乱 */}
               <div
                 className="repo-quick-actions"
                 onClick={(e) => e.stopPropagation()}
               >
-                <button
-                  type="button"
-                  className="btn btn-sm"
-                  disabled={isBusy || !repo.remoteName}
-                  onClick={() => onQuickFetch(repo)}
-                >
-                  <RefreshCw size={12} />
-                  <span>Fetch</span>
-                </button>
+                <div style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
+                  {repo.health === "fast_forwardable" && (
+                    <button
+                      type="button"
+                      className="btn btn-sm btn-primary"
+                      disabled={isBusy}
+                      onClick={() => onQuickPullFf(repo)}
+                    >
+                      <ArrowDownToLine size={12} />
+                      <span>一键快进拉取</span>
+                    </button>
+                  )}
 
-                {repo.health === "fast_forwardable" && (
+                  {repo.health === "squash_diverged" && (
+                    <button
+                      type="button"
+                      className="btn btn-sm btn-primary"
+                      disabled={isBusy}
+                      onClick={() => onQuickAlignPreCommit(repo)}
+                    >
+                      <Sparkles size={12} />
+                      <span>双端消除伪分叉</span>
+                    </button>
+                  )}
+
+                  {canGovernedPush && (
+                    <button
+                      type="button"
+                      className="btn btn-sm btn-primary"
+                      disabled={isBusy}
+                      onClick={() => onQuickGovernedPush(repo)}
+                    >
+                      <GitMerge size={12} />
+                      <span>一键规范上云</span>
+                    </button>
+                  )}
+
+                  {needsHooks && repo.guardrails.isOwnedRemote && (
+                    <button
+                      type="button"
+                      className="btn btn-sm"
+                      disabled={isBusy}
+                      onClick={() => onQuickInstallGuardrails(repo)}
+                    >
+                      <ShieldCheck size={12} />
+                      <span>一键修复治理钩子</span>
+                    </button>
+                  )}
+                </div>
+
+                {repo.remoteName && (
                   <button
                     type="button"
-                    className="btn btn-sm btn-primary"
+                    className="btn btn-sm btn-subtle"
                     disabled={isBusy}
-                    onClick={() => onQuickPullFf(repo)}
+                    onClick={() => onQuickFetch(repo)}
+                    title="仅从远程拉取最新状态"
                   >
-                    <ArrowDownToLine size={12} />
-                    <span>快进拉取</span>
-                  </button>
-                )}
-
-                {repo.health === "squash_diverged" && (
-                  <button
-                    type="button"
-                    className="btn btn-sm btn-primary"
-                    disabled={isBusy}
-                    onClick={() => onQuickAlignPreCommit(repo)}
-                  >
-                    <Sparkles size={12} />
-                    <span>对齐 pre-commit</span>
-                  </button>
-                )}
-
-                {canGovernedPush && (
-                  <button
-                    type="button"
-                    className="btn btn-sm btn-primary"
-                    disabled={isBusy}
-                    onClick={() => onQuickGovernedPush(repo)}
-                  >
-                    <GitMerge size={12} />
-                    <span>按规范推送并合并 PR</span>
-                  </button>
-                )}
-
-                {(!repo.guardrails.hasPreCommitHook ||
-                  !repo.guardrails.hasPrePushHook ||
-                  !repo.guardrails.emailValid) && (
-                  <button
-                    type="button"
-                    className="btn btn-sm"
-                    disabled={isBusy}
-                    onClick={() => onQuickInstallGuardrails(repo)}
-                  >
-                    <ShieldCheck size={12} />
-                    <span>安装治理钩子</span>
+                    <RefreshCw size={12} />
+                    <span>{isBusy ? "执行中..." : "刷新"}</span>
                   </button>
                 )}
               </div>

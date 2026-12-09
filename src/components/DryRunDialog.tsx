@@ -1,21 +1,24 @@
 import React, { useEffect, useRef, useState } from "react";
 import type { SyncPlanItem } from "../types/repo";
 
+export type SyncModalMode = "smart" | "arrive" | "leave";
+
 interface DryRunDialogProps {
   open: boolean;
-  mode: "arrive" | "leave";
+  mode: SyncModalMode;
   items: SyncPlanItem[];
   executing: boolean;
   onClose: () => void;
+  onConfirmSmart: (messagesByPath: Record<string, string>) => Promise<void>;
   onConfirmArrive: () => Promise<void>;
   onConfirmLeave: (messagesByPath: Record<string, string>) => Promise<void>;
 }
 
 /**
- * 原生 <dialog> 模态框（严格遵循 modern-web-guidance: dialog）：
- * - 使用 showModal() 打开，不手写 role="dialog"/aria-modal/focus trap；
- * - 关闭监听中重置 returnValue；
- * - 为不支持 closedby 的浏览器按需提供点击外部关闭降级。
+ * 原生 <dialog> 液态玻璃模态框（遵循 modern-web-guidance: dialog）：
+ * - showModal() 打开，无冗余 role="dialog"/aria-modal；
+ * - 执行期间拦截 cancel/关闭防止误中断批量操作；
+ * - 关闭监听中重置 returnValue。
  */
 export const DryRunDialog: React.FC<DryRunDialogProps> = ({
   open,
@@ -23,6 +26,7 @@ export const DryRunDialog: React.FC<DryRunDialogProps> = ({
   items,
   executing,
   onClose,
+  onConfirmSmart,
   onConfirmArrive,
   onConfirmLeave,
 }) => {
@@ -54,13 +58,16 @@ export const DryRunDialog: React.FC<DryRunDialogProps> = ({
     const dlg = dialogRef.current;
     if (!dlg) return;
 
+    const handleCancel = (e: Event) => {
+      if (executing) e.preventDefault();
+    };
     const handleClose = () => {
       dlg.returnValue = "";
       onClose();
     };
+    dlg.addEventListener("cancel", handleCancel);
     dlg.addEventListener("close", handleClose);
 
-    // closedby="any" 渐进降级（仅当原生不支持时绑定 pointerdown/pointerup）
     let cleanupFallback: (() => void) | undefined;
     if (!("closedBy" in HTMLDialogElement.prototype)) {
       let pressedOutside = false;
@@ -83,6 +90,7 @@ export const DryRunDialog: React.FC<DryRunDialogProps> = ({
     }
 
     return () => {
+      dlg.removeEventListener("cancel", handleCancel);
       dlg.removeEventListener("close", handleClose);
       cleanupFallback?.();
     };
@@ -90,15 +98,23 @@ export const DryRunDialog: React.FC<DryRunDialogProps> = ({
 
   const safeItems = items.filter((i) => i.safe);
   const title =
-    mode === "arrive"
-      ? "切机到达 Dry-Run 执行计划（一键快进与对齐）"
-      : "切机离开 Dry-Run 执行计划（按 Skill 规范上云）";
+    mode === "smart"
+      ? "一键智能同步全部（Dry-Run 预览）"
+      : mode === "arrive"
+        ? "仅安全快进拉取与对齐（Dry-Run 预览）"
+        : "仅按 Skill 规范上云（Dry-Run 预览）";
+
+  const badgeTone = (item: SyncPlanItem) => {
+    if (!item.safe) return "danger";
+    if (item.category === "push") return "warn";
+    return "ff";
+  };
 
   return (
     <dialog
       ref={dialogRef}
       aria-labelledby="dryrun-dialog-title"
-      {...({ closedby: "any" } as Record<string, string>)}
+      {...({ closedby: executing ? "none" : "any" } as Record<string, string>)}
     >
       <div className="dialog-head">
         <h1 id="dryrun-dialog-title" className="dialog-title">
@@ -117,21 +133,19 @@ export const DryRunDialog: React.FC<DryRunDialogProps> = ({
       <div className="dialog-body">
         {items.length === 0 ? (
           <p style={{ margin: 0, color: "var(--ink-secondary)" }}>
-            {mode === "arrive"
-              ? "所有仓库均已处于最新状态，无需快进拉取或分支对齐。"
-              : "所有自有仓库工作区均干净且已同步，可放心切换至另一台电脑。"}
+            所有受控仓库与全局 Skill 均已处于最新同步状态，无需任何操作。
           </p>
         ) : (
           items.map((item) => (
-            <div key={item.repoPath} className="panel-card" style={{ padding: 12 }}>
+            <div key={`${item.category}-${item.repoPath}`} className="panel-card" style={{ padding: 12 }}>
               <div className="panel-heading">
                 <span>{item.repoName}</span>
-                <span className="status-badge" data-tone={item.safe ? "ff" : "danger"}>
-                  {item.safe ? item.plannedAction : "跳过 / 已拦截"}
+                <span className="status-badge" data-tone={badgeTone(item)}>
+                  {item.safe ? item.plannedAction : "自动跳过保护"}
                 </span>
               </div>
               <div style={{ fontSize: 12, color: "var(--ink-secondary)" }}>{item.reason}</div>
-              {mode === "leave" && item.safe && (
+              {item.safe && item.category === "push" && (
                 <input
                   type="text"
                   className="text-input"
@@ -163,18 +177,16 @@ export const DryRunDialog: React.FC<DryRunDialogProps> = ({
             className="btn btn-primary"
             disabled={executing}
             onClick={() => {
-              if (mode === "arrive") {
+              if (mode === "smart") {
+                void onConfirmSmart(messages);
+              } else if (mode === "arrive") {
                 void onConfirmArrive();
               } else {
                 void onConfirmLeave(messages);
               }
             }}
           >
-            {executing
-              ? "正在执行..."
-              : mode === "arrive"
-                ? `确认执行 ${safeItems.length} 项安全同步`
-                : `确认按规范推送并合并 ${safeItems.length} 个仓库`}
+            {executing ? "正在顺序执行同步..." : `确认一键执行 ${safeItems.length} 项安全同步`}
           </button>
         )}
       </div>

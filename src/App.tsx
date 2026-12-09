@@ -1,8 +1,8 @@
 import React, { useCallback, useEffect, useMemo, useState } from "react";
 import { listen } from "@tauri-apps/api/event";
-import { ArrowDownToLine, ArrowUpFromLine, RefreshCw } from "lucide-react";
+import { RefreshCw, Wand2 } from "lucide-react";
 import { AutoCheckPanel } from "./components/AutoCheckPanel";
-import { DryRunDialog } from "./components/DryRunDialog";
+import { DryRunDialog, type SyncModalMode } from "./components/DryRunDialog";
 import { RepoInspector } from "./components/RepoInspector";
 import { RepoList } from "./components/RepoList";
 import { SettingsPanel } from "./components/SettingsPanel";
@@ -51,7 +51,7 @@ const FALLBACK_CONFIG: AppConfig = {
 };
 
 export const App: React.FC = () => {
-  const [activeView, setActiveView] = useState<ActiveView>("all");
+  const [activeView, setActiveView] = useState<ActiveView>("workbench");
   const [config, setConfig] = useState<AppConfig>(FALLBACK_CONFIG);
   const [repos, setRepos] = useState<RepoSnapshot[]>([]);
   const [skills, setSkills] = useState<SkillSnapshot[]>([]);
@@ -65,16 +65,25 @@ export const App: React.FC = () => {
   const [autostartBusy, setAutostartBusy] = useState(false);
   const [metrics, setMetrics] = useState<SystemMetrics | null>(null);
   const [theme, setTheme] = useState<ThemeChoice>(() => getStoredTheme());
-  const [toast, setToast] = useState<{ ok: boolean; text: string } | null>(null);
+  const [toast, setToast] = useState<{ ok: boolean; text: string; id: number } | null>(null);
 
   const [dryRunOpen, setDryRunOpen] = useState(false);
-  const [dryRunMode, setDryRunMode] = useState<"arrive" | "leave">("arrive");
+  const [dryRunMode, setDryRunMode] = useState<SyncModalMode>("smart");
   const [dryRunItems, setDryRunItems] = useState<SyncPlanItem[]>([]);
   const [dryRunExecuting, setDryRunExecuting] = useState(false);
 
   const showToast = useCallback((ok: boolean, text: string) => {
-    setToast({ ok, text });
+    setToast({ ok, text, id: Date.now() });
   }, []);
+
+  // 成功提示 5 秒后自动优雅收起，避免长期遮挡底部按钮；报错提示保持至手动确认
+  useEffect(() => {
+    if (!toast || !toast.ok) return;
+    const t = window.setTimeout(() => {
+      setToast((cur) => (cur && cur.id === toast.id ? null : cur));
+    }, 5000);
+    return () => window.clearTimeout(t);
+  }, [toast]);
 
   const refreshMetrics = useCallback(async () => {
     if (!isTauriRuntime()) return;
@@ -99,12 +108,9 @@ export const App: React.FC = () => {
         setSelectedPath((prev) =>
           prev && list.some((r) => r.path === prev) ? prev : (list[0]?.path ?? null)
         );
-        showToast(
-          true,
-          doFetch
-            ? `已完成全部 ${list.length} 个仓库的远程 fetch 与状态体检`
-            : `已刷新 ${list.length} 个仓库本地状态`
-        );
+        if (doFetch) {
+          showToast(true, `已完成全部 ${list.length} 个仓库的远程 fetch 与状态体检`);
+        }
       } catch (e) {
         showToast(false, `扫描失败: ${String(e)}`);
       } finally {
@@ -123,15 +129,30 @@ export const App: React.FC = () => {
         setSkills(list);
         if (doFetch) {
           const updatable = list.filter((s) => s.status === "update_available").length;
-          showToast(
-            true,
-            `已检查 ${list.length} 个全局 Skill 组，发现 ${updatable} 个可更新`
-          );
+          showToast(true, `已检查 ${list.length} 组全局 Skill，发现 ${updatable} 组可更新`);
         }
       } catch (e) {
         showToast(false, `检查全局 Skill 失败: ${String(e)}`);
       } finally {
         setSkillsBusy(false);
+      }
+    },
+    [showToast]
+  );
+
+  const openDryRun = useCallback(
+    async (mode: SyncModalMode) => {
+      if (!isTauriRuntime()) return;
+      setScanning(true);
+      try {
+        const plan = await api.planSyncMode(mode);
+        setDryRunMode(mode);
+        setDryRunItems(plan);
+        setDryRunOpen(true);
+      } catch (e) {
+        showToast(false, `生成同步计划失败: ${String(e)}`);
+      } finally {
+        setScanning(false);
       }
     },
     [showToast]
@@ -195,8 +216,7 @@ export const App: React.FC = () => {
     void boot();
   }, [scanWorkspace, scanSkills, refreshMetrics, showToast]);
 
-  // 窗口重新获得焦点（1.5 秒防抖）及窗口可见时每 6 秒执行一次纯本地无网络状态同步，
-  // 确保外部终端或 Agent 自动提交后界面立即从“未提交”变为最新状态
+  // 窗口重新获得焦点（1.5 秒防抖）及窗口可见时每 6 秒执行一次纯本地无网络状态同步
   useEffect(() => {
     if (!isTauriRuntime()) return;
     let lastLocalRefresh = 0;
@@ -270,12 +290,16 @@ export const App: React.FC = () => {
     }).then((u) => unlisteners.push(u));
 
     void listen<string>("reposync://tray-action", (ev) => {
-      if (ev.payload === "scan_all") {
-        void scanWorkspace(true);
+      if (ev.payload === "smart_sync") {
+        setActiveView("workbench");
+        void openDryRun("smart");
+      } else if (ev.payload === "scan_all") {
+        void Promise.all([scanWorkspace(true), scanSkills(true)]);
       } else if (ev.payload === "scan_skills") {
         setActiveView("skills");
         void scanSkills(true);
       } else if (ev.payload === "arrive_sync") {
+        setActiveView("workbench");
         void openDryRun("arrive");
       }
     }).then((u) => unlisteners.push(u));
@@ -283,7 +307,7 @@ export const App: React.FC = () => {
     return () => {
       unlisteners.forEach((fn) => fn());
     };
-  }, [refreshMetrics, scanWorkspace, scanSkills, showToast]);
+  }, [openDryRun, refreshMetrics, scanWorkspace, scanSkills, showToast]);
 
   const handleThemeChange = (next: ThemeChoice) => {
     setTheme(next);
@@ -335,24 +359,78 @@ export const App: React.FC = () => {
         const updated = await api.inspectSingleRepo(repoPath, false);
         setRepos((prev) => prev.map((r) => (r.path === repoPath ? updated : r)));
       } catch {
-        // ignore refresh failure
+        // ignore
       }
       setBusyRepoPath(null);
     }
   };
 
-  const openDryRun = async (mode: "arrive" | "leave") => {
-    if (!isTauriRuntime()) return;
-    setScanning(true);
+  const confirmSmartSync = async (messagesByPath: Record<string, string>) => {
+    setDryRunExecuting(true);
     try {
-      const plan = await api.planSyncMode(mode);
-      setDryRunMode(mode);
-      setDryRunItems(plan);
-      setDryRunOpen(true);
+      const targets = dryRunItems.filter((i) => i.safe);
+      let okCount = 0;
+      let failCount = 0;
+      const failDetails: string[] = [];
+
+      for (const item of targets) {
+        if (item.category === "pull") {
+          const r = await api.gitPullFf(item.repoPath);
+          if (r.ok) okCount += 1;
+          else {
+            failCount += 1;
+            failDetails.push(`${item.repoName}: ${r.message}`);
+          }
+        } else if (item.category === "align") {
+          const repoObj = repos.find((x) => x.path === item.repoPath);
+          const r = await api.gitAlignPreCommit(
+            item.repoPath,
+            repoObj ? repoObj.guardrails.isOwnedRemote : true
+          );
+          if (r.ok) okCount += 1;
+          else {
+            failCount += 1;
+            failDetails.push(`${item.repoName}: ${r.message}`);
+          }
+        } else if (item.category === "push") {
+          const msg =
+            messagesByPath[item.repoPath]?.trim() ||
+            item.suggestedCommitMessage ||
+            `chore(sync): update ${item.repoName}`;
+          const r = await api.gitGovernedPushMerge(item.repoPath, msg);
+          if (r.ok) okCount += 1;
+          else {
+            failCount += 1;
+            failDetails.push(`${item.repoName}: ${r.message}`);
+          }
+        } else if (item.category === "skill") {
+          const skObj = skills.find((s) => s.repoRoot === item.repoPath);
+          const rep = await api.updateSingleSkill(
+            item.repoPath,
+            skObj?.skillNames ?? [item.repoName],
+            false,
+            skObj?.linkedWorkspaceRepo
+          );
+          if (rep.status !== "error") okCount += 1;
+          else {
+            failCount += 1;
+            failDetails.push(`${item.repoName}: ${rep.detail}`);
+          }
+        }
+      }
+
+      setDryRunOpen(false);
+      await Promise.all([scanWorkspace(false), scanSkills(false)]);
+      showToast(
+        failCount === 0,
+        failCount === 0
+          ? `一键智能同步全部完成：已成功处理 ${okCount} 项！`
+          : `智能同步完成：成功 ${okCount} 项，失败 ${failCount} 项（${failDetails[0] ?? ""}）`
+      );
     } catch (e) {
-      showToast(false, `生成同步计划失败: ${String(e)}`);
+      showToast(false, `一键智能同步异常: ${String(e)}`);
     } finally {
-      setScanning(false);
+      setDryRunExecuting(false);
     }
   };
 
@@ -364,7 +442,7 @@ export const App: React.FC = () => {
       const failCount = results.length - okCount;
       showToast(
         failCount === 0,
-        `切机到达批量同步完成：成功 ${okCount} 项，失败 ${failCount} 项`
+        `安全快进与对齐完成：成功 ${okCount} 项，失败 ${failCount} 项`
       );
       setDryRunOpen(false);
       await scanWorkspace(false);
@@ -392,7 +470,7 @@ export const App: React.FC = () => {
       }
       showToast(
         failCount === 0,
-        `切机离开规范上云完成：成功 ${okCount} 个，失败 ${failCount} 个`
+        `规范上云完成：成功 ${okCount} 个，失败 ${failCount} 个`
       );
       setDryRunOpen(false);
       await scanWorkspace(false);
@@ -403,48 +481,19 @@ export const App: React.FC = () => {
     }
   };
 
-  const visibleRepos = useMemo(() => {
-    switch (activeView) {
-      case "need_pull":
-        return repos.filter(
-          (r) => r.health === "fast_forwardable" || r.health === "squash_diverged"
-        );
-      case "need_push":
-        return repos.filter(
-          (r) => r.health === "local_dirty" || r.health === "local_ahead"
-        );
-      case "attention":
-        return repos.filter(
-          (r) =>
-            r.health === "both_changed" ||
-            r.health === "guardrail_blocked" ||
-            r.health === "upstream_only"
-        );
-      default:
-        return repos;
-    }
-  }, [activeView, repos]);
-
   const selectedRepo = useMemo(
     () => repos.find((r) => r.path === selectedPath) ?? null,
     [repos, selectedPath]
   );
 
   const headerTitle: Record<ActiveView, string> = {
-    all: "全部工作区仓库",
-    need_pull: "待拉取快进与分支对齐",
-    need_push: "待按 Skill 规范推送并合并",
-    attention: "冲突风险、安全门禁与第三方上游",
+    workbench: "双机工作台总览",
     skills: "全局 Skill 仓库管理与一键更新",
     auto_check: "自动检查机制（定时 / 间隔 / 电脑资源闲时）",
-    settings: "工作区与治理设置",
+    settings: "工作区、治理规则与外观",
   };
 
-  const isRepoView =
-    activeView === "all" ||
-    activeView === "need_pull" ||
-    activeView === "need_push" ||
-    activeView === "attention";
+  const busyGlobal = scanning || dryRunExecuting || skillsBusy;
 
   return (
     <div className="app-shell">
@@ -457,9 +506,8 @@ export const App: React.FC = () => {
         autostartBusy={autostartBusy}
         onToggleAutostart={(v) => void handleToggleAutostart(v)}
         autoCheckEnabled={config.autoCheck.enabled}
-        onOpenArriveDryRun={() => void openDryRun("arrive")}
-        onOpenLeaveDryRun={() => void openDryRun("leave")}
-        busyGlobal={scanning || dryRunExecuting || skillsBusy}
+        onOpenSmartSync={() => void openDryRun("smart")}
+        busyGlobal={busyGlobal}
       />
 
       <main className="main-area">
@@ -470,50 +518,46 @@ export const App: React.FC = () => {
               className="topbar-sub"
               title={`监控目录 ${config.workspaceRoots.join(" , ")} | 治理模式 pre-commit → PR Squash & Merge`}
             >
-              监控目录 {config.workspaceRoots.join(" , ")} | 治理模式 pre-commit → PR Squash &amp; Merge
+              监控目录 {config.workspaceRoots.join(" , ")} | pre-commit → PR Squash &amp; Merge
             </div>
           </div>
 
           <div className="topbar-actions">
             <button
               type="button"
-              className="btn btn-primary"
-              disabled={scanning}
-              onClick={() => void scanWorkspace(true)}
+              className="btn"
+              disabled={busyGlobal}
+              onClick={() => void Promise.all([scanWorkspace(true), scanSkills(true)])}
             >
               <RefreshCw size={14} />
-              <span>{scanning ? "正在检查远程..." : "一键检查全部仓库"}</span>
+              <span>{scanning ? "正在联网体检..." : "刷新全部远程状态"}</span>
             </button>
             <button
               type="button"
-              className="btn"
-              disabled={scanning || dryRunExecuting}
-              onClick={() => void openDryRun("arrive")}
+              className="btn btn-primary"
+              disabled={busyGlobal}
+              onClick={() => void openDryRun("smart")}
             >
-              <ArrowDownToLine size={14} />
-              <span>全部安全快进</span>
-            </button>
-            <button
-              type="button"
-              className="btn"
-              disabled={scanning || dryRunExecuting}
-              onClick={() => void openDryRun("leave")}
-            >
-              <ArrowUpFromLine size={14} />
-              <span>全部规范上云</span>
+              <Wand2 size={14} />
+              <span>一键智能同步</span>
             </button>
           </div>
         </header>
 
-        {isRepoView && (
+        {activeView === "workbench" && (
           <div className="content-split">
             <RepoList
-              repos={visibleRepos}
+              repos={repos}
+              skills={skills}
               selectedPath={selectedPath}
               searchQuery={searchQuery}
               onSearchChange={setSearchQuery}
               onSelectRepo={setSelectedPath}
+              busyGlobal={busyGlobal}
               busyRepoPath={busyRepoPath}
+              onOpenSmartSync={() => void openDryRun("smart")}
+              onOpenArriveDryRun={() => void openDryRun("arrive")}
+              onOpenLeaveDryRun={() => void openDryRun("leave")}
               onQuickFetch={(r) =>
                 void runRepoAction(r.path, `Fetch ${r.name}`, () => api.gitFetch(r.path))
               }
@@ -521,12 +565,12 @@ export const App: React.FC = () => {
                 void runRepoAction(r.path, `快进拉取 ${r.name}`, () => api.gitPullFf(r.path))
               }
               onQuickAlignPreCommit={(r) =>
-                void runRepoAction(r.path, `对齐 ${r.name} pre-commit`, () =>
-                  api.gitAlignPreCommit(r.path, false)
+                void runRepoAction(r.path, `双端对齐 ${r.name} pre-commit`, () =>
+                  api.gitAlignPreCommit(r.path, r.guardrails.isOwnedRemote)
                 )
               }
               onQuickGovernedPush={(r) =>
-                void runRepoAction(r.path, `规范推送合并 ${r.name}`, () =>
+                void runRepoAction(r.path, `规范上云 ${r.name}`, () =>
                   api.gitGovernedPushMerge(
                     r.path,
                     `chore(${r.name}): sync ${r.dirtyFiles.length || 1} local change(s)`
@@ -593,6 +637,7 @@ export const App: React.FC = () => {
         items={dryRunItems}
         executing={dryRunExecuting}
         onClose={() => setDryRunOpen(false)}
+        onConfirmSmart={confirmSmartSync}
         onConfirmArrive={confirmArrive}
         onConfirmLeave={confirmLeave}
       />

@@ -146,6 +146,8 @@ pub struct SyncPlanItem {
     pub repo_path: String,
     pub health: RepoHealth,
     pub planned_action: String,
+    /// 执行类别: "pull" | "align" | "push" | "skill" | "skip"
+    pub category: String,
     pub safe: bool,
     pub reason: String,
     pub suggested_commit_message: Option<String>,
