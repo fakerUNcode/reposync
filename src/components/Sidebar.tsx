@@ -50,7 +50,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
         </div>
         <div>
           <div className="brand-title">RepoSync</div>
-          <div className="brand-sub">双机同步中枢 v0.3</div>
+          <div className="brand-sub">双机同步中枢 v0.3.1</div>
         </div>
       </div>
 
