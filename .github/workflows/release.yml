@@ -7,9 +7,14 @@ on:
   workflow_dispatch:
     inputs:
       tag_name:
-        description: "Release tag name (e.g. v0.1.0)"
+        description: "Release tag name (e.g. v0.3.1)"
         required: true
-        default: "v0.1.0"
+        default: "v0.3.1"
+      macos_only:
+        description: "Only build and upload macOS universal bundle"
+        type: boolean
+        required: false
+        default: false
 
 permissions:
   contents: write
@@ -20,13 +25,16 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - platform: macos-latest
+          - platform: macos-15-intel
+            os_key: macos
             args: "--target universal-apple-darwin"
             label: "macOS (Apple Silicon + Intel Universal)"
           - platform: windows-latest
+            os_key: windows
             args: ""
             label: "Windows (x64)"
 
+    if: ${{ !inputs.macos_only || matrix.os_key == 'macos' }}
     runs-on: ${{ matrix.platform }}
     name: Build ${{ matrix.label }}
 
@@ -43,7 +51,7 @@ jobs:
       - name: Setup Rust stable
         uses: dtolnay/rust-toolchain@stable
         with:
-          targets: ${{ matrix.platform == 'macos-latest' && 'aarch64-apple-darwin,x86_64-apple-darwin' || 'x86_64-pc-windows-msvc' }}
+          targets: ${{ matrix.os_key == 'macos' && 'aarch64-apple-darwin,x86_64-apple-darwin' || 'x86_64-pc-windows-msvc' }}
 
       - name: Rust cache
         uses: swatinem/rust-cache@v2
@@ -71,7 +79,7 @@ jobs:
           releaseBody: |
             ## RepoSync ${{ inputs.tag_name || github.ref_name }}
 
-            Windows & macOS 双机多仓库智能同步中枢（Tauri 2 + Rust + React/TS，Apple 设计体系）。
+            Windows & macOS 双机多仓库智能同步中枢（Tauri 2 + Rust + React/TS，Apple 液态玻璃设计体系）。
 
             ### 安装说明
             - **macOS（Apple Silicon M 系列 & Intel 通用）**：下载下方 `*_universal.dmg` 双击拖入 `Applications`。首次打开如提示来自未签名开发者，可在终端执行 `xattr -cr /Applications/RepoSync.app` 后打开。
