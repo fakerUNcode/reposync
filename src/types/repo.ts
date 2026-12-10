@@ -173,7 +173,21 @@ export interface AppConfig {
   noreplyEmail: string;
   maxFileSizeMb: number;
   minimizeToTrayOnClose: boolean;
+  customGitPath: string;
+  customGhPath: string;
   autoCheck: AutoCheckConfig;
+}
+
+export interface CliEnvStatus {
+  gitOk: boolean;
+  gitPath: string;
+  gitVersion: string;
+  ghOk: boolean;
+  ghPath: string;
+  ghVersion: string;
+  ghAuthenticated: boolean;
+  ghAccount?: string | null;
+  ghAuthDetail: string;
 }
 
 export interface SystemMetrics {

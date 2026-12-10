@@ -41,6 +41,8 @@ pub fn default_config() -> AppConfig {
         noreply_email: "162013739+fakerUNcode@users.noreply.github.com".to_string(),
         max_file_size_mb: 50,
         minimize_to_tray_on_close: true,
+        custom_git_path: String::new(),
+        custom_gh_path: String::new(),
         auto_check: AutoCheckConfig::default(),
     }
 }

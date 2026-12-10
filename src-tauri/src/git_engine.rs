@@ -7,6 +7,7 @@
 //! 4. 严格遵循 tech-orator 规范：禁止直推 main、禁止 --no-verify，推送必须走 pre-commit -> GitHub PR Squash & Merge -> 双分支对齐；
 //! 5. 内置 Squash 伪分叉无损对齐与 Windows 占用文件 `git commit-tree` 无工作区重写策略。
 
+use crate::cli_env::{new_gh_command, new_git_command};
 use crate::guardrails::{evaluate_guardrails, install_hooks};
 use crate::models::{
     ActionResult, AppConfig, BackupRef, BranchSummary, CommitEntry, DirtyFile, RepoHealth,
@@ -31,9 +32,9 @@ struct CmdOutput {
     stderr: String,
 }
 
-/// 统一执行 git 命令（跨平台无弹窗、非交互、UTF-8 中文路径不转义、Windows OpenSSL 抗断连）
+/// 统一执行 git 命令（自动补全 GUI 缺失 PATH、跨平台无弹窗、非交互、UTF-8 中文路径、Windows OpenSSL 抗断连）
 fn run_git(repo_path: &Path, args: &[&str]) -> CmdOutput {
-    let mut cmd = Command::new("git");
+    let mut cmd = new_git_command();
     cmd.arg("-c")
         .arg("core.quotepath=false")
         .arg("-c")
@@ -42,15 +43,7 @@ fn run_git(repo_path: &Path, args: &[&str]) -> CmdOutput {
     #[cfg(target_os = "windows")]
     cmd.arg("-c").arg("http.sslbackend=openssl");
 
-    cmd.args(args)
-        .current_dir(repo_path)
-        .env("GIT_TERMINAL_PROMPT", "0")
-        .env("GIT_HTTP_LOW_SPEED_LIMIT", "1000")
-        .env("GIT_HTTP_LOW_SPEED_TIME", "25")
-        .env("GIT_SSH_COMMAND", "ssh -o BatchMode=yes -o ConnectTimeout=10");
-
-    #[cfg(windows)]
-    cmd.creation_flags(CREATE_NO_WINDOW);
+    cmd.args(args).current_dir(repo_path);
 
     match cmd.output() {
         Ok(out) => CmdOutput {
@@ -61,7 +54,7 @@ fn run_git(repo_path: &Path, args: &[&str]) -> CmdOutput {
         Err(e) => CmdOutput {
             ok: false,
             stdout: String::new(),
-            stderr: format!("无法启动 git 进程: {e}"),
+            stderr: format!("无法启动 git 进程（可在设置页查看环境自检或手动指定 git 路径）: {e}"),
         },
     }
 }
@@ -124,26 +117,87 @@ fn is_pre_commit_safely_merged(repo_path: &Path, default_branch: &str) -> bool {
     false
 }
 
-/// 统一执行 gh CLI 命令
+/// 统一执行 gh CLI 命令（自动解析 Homebrew/Program Files 绝对路径、注入增强 PATH、禁分页器、含瞬断重试与认证错误识别）
 fn run_gh(repo_path: &Path, args: &[&str]) -> CmdOutput {
-    let mut cmd = Command::new("gh");
-    cmd.args(args).current_dir(repo_path).env("GH_PROMPT_DISABLED", "1");
+    let exec_once = || -> CmdOutput {
+        let mut cmd = new_gh_command();
+        cmd.args(args).current_dir(repo_path);
+        match cmd.output() {
+            Ok(out) => CmdOutput {
+                ok: out.status.success(),
+                stdout: String::from_utf8_lossy(&out.stdout).trim_end().to_string(),
+                stderr: String::from_utf8_lossy(&out.stderr).trim_end().to_string(),
+            },
+            Err(e) => CmdOutput {
+                ok: false,
+                stdout: String::new(),
+                stderr: format!(
+                    "无法启动 gh 进程（请确认已安装 GitHub CLI，或在“工作区与外观”设置页查看检测路径/手动指定 gh 路径）: {e}"
+                ),
+            },
+        }
+    };
 
-    #[cfg(windows)]
-    cmd.creation_flags(CREATE_NO_WINDOW);
-
-    match cmd.output() {
-        Ok(out) => CmdOutput {
-            ok: out.status.success(),
-            stdout: String::from_utf8_lossy(&out.stdout).trim_end().to_string(),
-            stderr: String::from_utf8_lossy(&out.stderr).trim_end().to_string(),
-        },
-        Err(e) => CmdOutput {
-            ok: false,
-            stdout: String::new(),
-            stderr: format!("无法启动 gh 进程（请确认已安装并登录 GitHub CLI）: {e}"),
-        },
+    let mut res = exec_once();
+    let lower_err = res.stderr.to_lowercase();
+    if !res.ok
+        && (lower_err.contains("eof")
+            || lower_err.contains("connection reset")
+            || lower_err.contains("tls handshake timeout")
+            || lower_err.contains("i/o timeout"))
+    {
+        std::thread::sleep(std::time::Duration::from_secs(2));
+        res = exec_once();
     }
+
+    if !res.ok {
+        let err_l = res.stderr.to_lowercase();
+        if err_l.contains("not logged into any github hosts")
+            || err_l.contains("gh auth login")
+            || err_l.contains("authentication required")
+        {
+            res.stderr = format!(
+                "gh 尚未登录 GitHub，请先在终端运行 `gh auth login` 完成认证后再重试。（原始提示: {}）",
+                res.stderr
+            );
+        }
+    }
+    res
+}
+
+/// 精准查找当前 head=pre-commit 的打开中 PR（返回 (number, url)），绝不误命中已关闭/已合并的历史 PR
+fn find_open_pre_commit_pr(repo_path: &Path) -> Option<(String, String)> {
+    let out = run_gh(
+        repo_path,
+        &[
+            "pr",
+            "list",
+            "--head",
+            "pre-commit",
+            "--state",
+            "open",
+            "--json",
+            "number,url",
+            "--limit",
+            "1",
+            "-q",
+            ".[0] | \"\\(.number)|\\(.url)\"",
+        ],
+    );
+    if !out.ok {
+        return None;
+    }
+    let line = out.stdout.trim();
+    if line.is_empty() || line == "null|null" {
+        return None;
+    }
+    let mut parts = line.splitn(2, '|');
+    let num = parts.next()?.trim().to_string();
+    let url = parts.next()?.trim().to_string();
+    if num.is_empty() || num == "null" || url.is_empty() || url == "null" {
+        return None;
+    }
+    Some((num, url))
 }
 
 /// 递归发现所有工作区根目录下的 Git 仓库（自动跳过常见大依赖目录）
@@ -1043,8 +1097,20 @@ pub fn push_pre_commit(repo_path: &Path, cfg: &AppConfig) -> ActionResult {
     }
 }
 
-/// 动作：创建 GitHub PR (pre-commit -> default_branch)
+/// 动作：创建 GitHub PR (pre-commit -> default_branch)；若已有打开中的 PR 则直接复用
 pub fn create_pr(repo_path: &Path, title: &str, body: &str) -> ActionResult {
+    if let Some((num, url)) = find_open_pre_commit_pr(repo_path) {
+        return ActionResult {
+            ok: true,
+            repo_path: repo_path.to_string_lossy().to_string(),
+            action: "create_pr".to_string(),
+            message: format!("已存在打开中的 PR #{num}: {url}"),
+            logs: vec![format!("复用已有 PR #{num}: {url}")],
+            pr_url: Some(url),
+            backup_ref: None,
+        };
+    }
+
     let default_branch = detect_default_branch(repo_path);
     let out = run_gh(
         repo_path,
@@ -1081,20 +1147,25 @@ pub fn create_pr(repo_path: &Path, title: &str, body: &str) -> ActionResult {
     }
 }
 
-/// 动作：执行 PR Squash & Merge 并切回主分支快进对齐（含 mergeability 自动重试）
+/// 动作：执行 PR Squash & Merge 并切回主分支快进对齐（精准按 OPEN PR 编号合并 + mergeability 自动重试）
 pub fn merge_pr_squash(repo_path: &Path, subject: &str) -> ActionResult {
     let mut logs = Vec::new();
     let backup_ref = create_backup_ref(repo_path, "merge-pr");
     let default_branch = detect_default_branch(repo_path);
     let remote_default = format!("origin/{default_branch}");
 
+    // 优先精准查找 OPEN PR 编号，彻底避免 `gh pr merge pre-commit` 在非当前分支或历史 PR 较多时误判失败
+    let pr_target = find_open_pre_commit_pr(repo_path)
+        .map(|(num, _)| num)
+        .unwrap_or_else(|| "pre-commit".to_string());
+
     let run_merge = || {
         if subject.trim().is_empty() {
-            run_gh(repo_path, &["pr", "merge", "pre-commit", "--squash"])
+            run_gh(repo_path, &["pr", "merge", &pr_target, "--squash"])
         } else {
             run_gh(
                 repo_path,
-                &["pr", "merge", "pre-commit", "--squash", "--subject", subject.trim()],
+                &["pr", "merge", &pr_target, "--squash", "--subject", subject.trim()],
             )
         }
     };
@@ -1278,14 +1349,9 @@ pub fn governed_push_and_merge(
     }
     logs.push("已推送 pre-commit 到 origin".to_string());
 
-    // Step 3: 检查是否已有打开中的 PR，否则创建新 PR
-    let existing_pr = run_gh(
-        repo_path,
-        &["pr", "view", "pre-commit", "--json", "url,state", "-q", "select(.state==\"OPEN\") | .url"],
-    );
-    let pr_url = if existing_pr.ok && !existing_pr.stdout.trim().is_empty() {
-        let u = existing_pr.stdout.trim().to_string();
-        logs.push(format!("复用已有 PR: {u}"));
+    // Step 3: 精准检查是否已有打开中的 PR，否则创建新 PR
+    let pr_url = if let Some((num, u)) = find_open_pre_commit_pr(repo_path) {
+        logs.push(format!("复用已有打开中的 PR #{num}: {u}"));
         Some(u)
     } else {
         let pr_body = format!("Synced via RepoSync following `pre-commit -> PR Squash & Merge` workflow.\n\n- Commit: `{effective_msg}`");
