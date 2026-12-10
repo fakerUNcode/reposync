@@ -70,7 +70,8 @@ textarea {
   width: 32px;
   height: 32px;
   border-radius: 10px;
-  background: var(--liquid-cta-bg);
+  background-color: var(--accent);
+  background-image: var(--liquid-cta-bg);
   color: var(--accent-ink);
   display: grid;
   place-items: center;
@@ -290,14 +291,16 @@ textarea {
 }
 
 .btn-primary {
-  background: var(--liquid-cta-bg);
+  background-color: var(--accent);
+  background-image: var(--liquid-cta-bg);
   border-color: rgba(255, 255, 255, 0.28);
   color: var(--accent-ink);
   box-shadow: 0 6px 16px -4px rgba(0, 113, 227, 0.42), inset 0 1px 0 rgba(255, 255, 255, 0.42);
 }
 
 .btn-primary:hover:not(:disabled) {
-  background: var(--liquid-cta-bg);
+  background-color: var(--accent-hover);
+  background-image: var(--liquid-cta-bg);
   filter: brightness(1.06);
 }
 
