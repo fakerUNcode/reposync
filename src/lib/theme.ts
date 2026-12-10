@@ -18,9 +18,8 @@ export function getStoredTheme(): ThemeChoice {
 }
 
 /**
- * 应用主题覆盖至 <meta name="color-scheme"> 并同步 localStorage
- * 严格遵循 modern-web-guidance (dark-mode-toggle):
- * 切回 system 时移除 localStorage 条目并恢复 meta="light dark"。
+ * 应用主题覆盖至 <meta name="color-scheme"> 与 <html data-theme>，并同步 localStorage。
+ * 同时保持对所有 macOS WKWebView 与 Windows WebView2 版本的 100% 确定性颜色生效。
  */
 export function applyTheme(choice: ThemeChoice): void {
   const meta = document.querySelector<HTMLMetaElement>('meta[name="color-scheme"]');
@@ -31,6 +30,7 @@ export function applyTheme(choice: ThemeChoice): void {
       // ignore
     }
     if (meta) meta.content = "light dark";
+    delete document.documentElement.dataset.theme;
   } else {
     try {
       localStorage.setItem(STORAGE_KEY, choice);
@@ -38,6 +38,7 @@ export function applyTheme(choice: ThemeChoice): void {
       // ignore
     }
     if (meta) meta.content = choice;
+    document.documentElement.dataset.theme = choice;
   }
 }
 

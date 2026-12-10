@@ -7,7 +7,14 @@
     <script>
       try {
         var saved = localStorage.getItem("color-scheme");
-        document.querySelector('meta[name="color-scheme"]').content = saved || "light dark";
+        var meta = document.querySelector('meta[name="color-scheme"]');
+        if (saved === "light" || saved === "dark") {
+          meta.content = saved;
+          document.documentElement.dataset.theme = saved;
+        } else {
+          meta.content = "light dark";
+          delete document.documentElement.dataset.theme;
+        }
       } catch (e) {}
     </script>
     <title>RepoSync — 双机 Git 工作区同步中枢</title>
