@@ -1,9 +1,9 @@
 import React, { useEffect, useState } from "react";
 import { open } from "@tauri-apps/plugin-dialog";
-import { FolderPlus, Trash2 } from "lucide-react";
-import { isTauriRuntime } from "../lib/api";
+import { FolderPlus, RefreshCw, Terminal, Trash2 } from "lucide-react";
+import { api, isTauriRuntime } from "../lib/api";
 import { getSystemResolvedLabel } from "../lib/theme";
-import type { AppConfig, ThemeChoice } from "../types/repo";
+import type { AppConfig, CliEnvStatus, ThemeChoice } from "../types/repo";
 import { SwitchControl } from "./SwitchControl";
 
 interface SettingsPanelProps {
@@ -31,13 +31,43 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
   const [email, setEmail] = useState(config.noreplyEmail);
   const [maxSize, setMaxSize] = useState(config.maxFileSizeMb);
   const [depth, setDepth] = useState(config.maxScanDepth);
+  const [customGitPath, setCustomGitPath] = useState(config.customGitPath ?? "");
+  const [customGhPath, setCustomGhPath] = useState(config.customGhPath ?? "");
+  const [cliStatus, setCliStatus] = useState<CliEnvStatus | null>(null);
+  const [checkingCli, setCheckingCli] = useState(false);
+
+  const runCliCheck = async () => {
+    if (!isTauriRuntime()) return;
+    setCheckingCli(true);
+    try {
+      const res = await api.checkCliEnvironment();
+      setCliStatus(res);
+    } catch {
+      // ignore
+    } finally {
+      setCheckingCli(false);
+    }
+  };
+
+  useEffect(() => {
+    void runCliCheck();
+  }, []);
 
   useEffect(() => {
     setUsername(config.githubUsername);
     setEmail(config.noreplyEmail);
     setMaxSize(config.maxFileSizeMb);
     setDepth(config.maxScanDepth);
-  }, [config.githubUsername, config.noreplyEmail, config.maxFileSizeMb, config.maxScanDepth]);
+    setCustomGitPath(config.customGitPath ?? "");
+    setCustomGhPath(config.customGhPath ?? "");
+  }, [
+    config.githubUsername,
+    config.noreplyEmail,
+    config.maxFileSizeMb,
+    config.maxScanDepth,
+    config.customGitPath,
+    config.customGhPath,
+  ]);
 
   const pickDirectory = async () => {
     if (!isTauriRuntime()) return;
@@ -82,11 +112,109 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
       noreplyEmail: email.trim(),
       maxFileSizeMb: Math.max(1, Number(maxSize) || 50),
       maxScanDepth: Math.max(1, Math.min(6, Number(depth) || 3)),
+      customGitPath: customGitPath.trim(),
+      customGhPath: customGhPath.trim(),
     });
+    await runCliCheck();
   };
 
   return (
     <div className="content-single" style={{ display: "flex", flexDirection: "column", gap: 16 }}>
+      {/* Git 与 GitHub CLI (gh) 运行环境自检 */}
+      <div className="panel-card">
+        <div className="panel-heading">
+          <span style={{ display: "flex", alignItems: "center", gap: 6 }}>
+            <Terminal size={15} />
+            <span>Git 与 GitHub CLI (gh) 运行环境自检</span>
+          </span>
+          <button
+            type="button"
+            className="btn btn-sm"
+            disabled={checkingCli}
+            onClick={() => void runCliCheck()}
+          >
+            <RefreshCw size={12} />
+            <span>{checkingCli ? "检测中..." : "重新检测"}</span>
+          </button>
+        </div>
+
+        <div className="setting-row">
+          <div>
+            <div style={{ fontWeight: 500 }}>Git 可执行程序</div>
+            <div style={{ fontSize: 12, color: "var(--ink-secondary)" }}>
+              {cliStatus ? `${cliStatus.gitVersion} (${cliStatus.gitPath})` : "等待检测..."}
+            </div>
+          </div>
+          <span
+            className="status-badge"
+            data-tone={cliStatus?.gitOk ? "synced" : "danger"}
+          >
+            {cliStatus?.gitOk ? "就绪" : "未就绪"}
+          </span>
+        </div>
+
+        <div className="setting-row">
+          <div>
+            <div style={{ fontWeight: 500 }}>GitHub CLI (gh) 与认证状态</div>
+            <div style={{ fontSize: 12, color: "var(--ink-secondary)" }}>
+              {cliStatus
+                ? `${cliStatus.ghOk ? `${cliStatus.ghVersion} (${cliStatus.ghPath})` : cliStatus.ghVersion} | ${cliStatus.ghAuthDetail}`
+                : "等待检测..."}
+            </div>
+          </div>
+          <span
+            className="status-badge"
+            data-tone={
+              cliStatus?.ghOk && cliStatus?.ghAuthenticated
+                ? "synced"
+                : cliStatus?.ghOk
+                  ? "warn"
+                  : "danger"
+            }
+          >
+            {cliStatus?.ghOk && cliStatus?.ghAuthenticated
+              ? `已登录 ${cliStatus.ghAccount ?? ""}`
+              : cliStatus?.ghOk
+                ? "未登录"
+                : "未检测到"}
+          </span>
+        </div>
+
+        <div className="setting-row">
+          <div>
+            <div>自定义 gh 路径（留空自动探测 Homebrew / Program Files）</div>
+          </div>
+          <input
+            type="text"
+            className="text-input"
+            style={{ width: 320 }}
+            placeholder="/opt/homebrew/bin/gh 或 C:\Program Files\GitHub CLI\gh.exe"
+            value={customGhPath}
+            onChange={(e) => setCustomGhPath(e.target.value)}
+          />
+        </div>
+
+        <div className="setting-row">
+          <div>
+            <div>自定义 git 路径（留空自动探测）</div>
+          </div>
+          <input
+            type="text"
+            className="text-input"
+            style={{ width: 320 }}
+            placeholder="/opt/homebrew/bin/git 或 C:\Program Files\Git\cmd\git.exe"
+            value={customGitPath}
+            onChange={(e) => setCustomGitPath(e.target.value)}
+          />
+        </div>
+
+        <div style={{ display: "flex", justifyContent: "flex-end" }}>
+          <button type="button" className="btn btn-primary btn-sm" onClick={() => void saveIdentity()}>
+            保存路径并重新验证
+          </button>
+        </div>
+      </div>
+
       {/* 外观与系统集成 */}
       <div className="panel-card">
         <h2 className="panel-heading">外观主题与托盘行为（Apple 设计体系）</h2>

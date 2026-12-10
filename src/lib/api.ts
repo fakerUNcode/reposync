@@ -3,6 +3,7 @@ import type {
   ActionResult,
   AppConfig,
   BackupRef,
+  CliEnvStatus,
   CommitEntry,
   RepoSnapshot,
   SkillSnapshot,
@@ -19,6 +20,7 @@ export function isTauriRuntime(): boolean {
 export const api = {
   getConfig: () => invoke<AppConfig>("get_config"),
   updateConfig: (newConfig: AppConfig) => invoke<AppConfig>("update_config", { newConfig }),
+  checkCliEnvironment: () => invoke<CliEnvStatus>("check_cli_environment"),
 
   getAutostartEnabled: () => invoke<boolean>("get_autostart_enabled"),
   setAutostartEnabled: (enabled: boolean) =>

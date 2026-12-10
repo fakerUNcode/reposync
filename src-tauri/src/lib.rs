@@ -1,5 +1,6 @@
 //! RepoSync Tauri 2 应用装配与全部前后端 IPC Command 入口
 
+mod cli_env;
 mod config;
 mod git_engine;
 mod guardrails;
@@ -9,8 +10,8 @@ mod skill_manager;
 
 use crate::config::{load_config, save_config};
 use crate::models::{
-    ActionResult, AppConfig, BackupRef, CommitEntry, RepoHealth, RepoSnapshot, SkillSnapshot,
-    SkillUpdateReport, StashEntry, SyncPlanItem, SystemMetrics,
+    ActionResult, AppConfig, BackupRef, CliEnvStatus, CommitEntry, RepoHealth, RepoSnapshot,
+    SkillSnapshot, SkillUpdateReport, StashEntry, SyncPlanItem, SystemMetrics,
 };
 use crate::scheduler::{collect_system_metrics, spawn_background_scheduler, SchedulerRuntime};
 use std::path::Path;
@@ -33,9 +34,18 @@ fn get_config(state: State<'_, SharedState>) -> AppConfig {
 #[tauri::command]
 fn update_config(state: State<'_, SharedState>, new_config: AppConfig) -> Result<AppConfig, String> {
     save_config(&new_config)?;
+    cli_env::sync_custom_cli_paths(&new_config);
     let mut cfg = state.config.lock().unwrap();
     *cfg = new_config.clone();
     Ok(new_config)
+}
+
+#[tauri::command]
+async fn check_cli_environment(state: State<'_, SharedState>) -> Result<CliEnvStatus, String> {
+    let cfg = state.config.lock().unwrap().clone();
+    tokio::task::spawn_blocking(move || cli_env::check_cli_environment(&cfg))
+        .await
+        .map_err(|e| e.to_string())
 }
 
 #[tauri::command]
@@ -374,7 +384,9 @@ fn show_main_window(app: &AppHandle) {
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
-    let initial_cfg = Arc::new(Mutex::new(load_config()));
+    let loaded = load_config();
+    cli_env::sync_custom_cli_paths(&loaded);
+    let initial_cfg = Arc::new(Mutex::new(loaded));
     let scheduler_rt = Arc::new(Mutex::new(SchedulerRuntime::default()));
 
     tauri::Builder::default()
@@ -501,6 +513,7 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             get_config,
             update_config,
+            check_cli_environment,
             get_autostart_enabled,
             set_autostart_enabled,
             scan_all_repos,

@@ -8,19 +8,13 @@
 //! 4. 严格遵循安全守则：跳过有未提交修改的脏仓库（skipped-dirty），更新前创建 refs/sync-backup/* 回滚点，
 //!    使用 `-c http.sslbackend=openssl` + 低速容错参数执行 `git pull --ff-only`。
 
+use crate::cli_env::new_git_command;
 use crate::git_engine::{create_backup_ref, discover_repos, pull_ff_only};
 use crate::models::{AppConfig, SkillSnapshot, SkillStatus, SkillUpdateReport};
 use chrono::Local;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::process::Command;
-
-#[cfg(windows)]
-use std::os::windows::process::CommandExt;
-
-#[cfg(windows)]
-const CREATE_NO_WINDOW: u32 = 0x08000000;
 
 struct GitRes {
     ok: bool,
@@ -29,7 +23,7 @@ struct GitRes {
 }
 
 fn run_git_skill(repo_path: &Path, args: &[&str]) -> GitRes {
-    let mut cmd = Command::new("git");
+    let mut cmd = new_git_command();
     cmd.arg("-c")
         .arg("core.quotepath=false")
         .arg("-c")
@@ -38,15 +32,7 @@ fn run_git_skill(repo_path: &Path, args: &[&str]) -> GitRes {
     #[cfg(target_os = "windows")]
     cmd.arg("-c").arg("http.sslbackend=openssl");
 
-    cmd.args(args)
-        .current_dir(repo_path)
-        .env("GIT_TERMINAL_PROMPT", "0")
-        .env("GIT_HTTP_LOW_SPEED_LIMIT", "1000")
-        .env("GIT_HTTP_LOW_SPEED_TIME", "25")
-        .env("GIT_SSH_COMMAND", "ssh -o BatchMode=yes -o ConnectTimeout=10");
-
-    #[cfg(windows)]
-    cmd.creation_flags(CREATE_NO_WINDOW);
+    cmd.args(args).current_dir(repo_path);
 
     match cmd.output() {
         Ok(out) => GitRes {

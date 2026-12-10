@@ -290,7 +290,25 @@ pub struct AppConfig {
     pub noreply_email: String,
     pub max_file_size_mb: u64,
     pub minimize_to_tray_on_close: bool,
+    #[serde(default)]
+    pub custom_git_path: String,
+    #[serde(default)]
+    pub custom_gh_path: String,
     pub auto_check: AutoCheckConfig,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CliEnvStatus {
+    pub git_ok: bool,
+    pub git_path: String,
+    pub git_version: String,
+    pub gh_ok: bool,
+    pub gh_path: String,
+    pub gh_version: String,
+    pub gh_authenticated: bool,
+    pub gh_account: Option<String>,
+    pub gh_auth_detail: String,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

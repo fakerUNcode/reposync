@@ -34,6 +34,8 @@ const FALLBACK_CONFIG: AppConfig = {
   noreplyEmail: "162013739+fakerUNcode@users.noreply.github.com",
   maxFileSizeMb: 50,
   minimizeToTrayOnClose: true,
+  customGitPath: "",
+  customGhPath: "",
   autoCheck: {
     enabled: true,
     scheduledEnabled: true,
